@@ -6,10 +6,12 @@ Envío de los códigos de SIVIA. Dos formas; sin ninguna, solo en esta PC, salen
 """
 import json
 import os
+import re
 import smtplib
 import ssl
 import sys
 import threading
+import urllib.error
 import urllib.request
 from email.message import EmailMessage
 
@@ -44,13 +46,23 @@ def mandar(para, asunto, texto):
         s.send_message(m)
 
 
+def _motivo(e):
+    """El porqué que da el proveedor (p. ej. llave inválida o remitente sin verificar), sin direcciones de correo."""
+    detalle = ""
+    if isinstance(e, urllib.error.HTTPError):
+        detalle = f" {e.code} {e.read(400).decode('utf-8', 'replace')}"
+    elif isinstance(e, smtplib.SMTPResponseException):
+        detalle = f" {e.smtp_code}"
+    return type(e).__name__ + re.sub(r"[\w.+-]+@[\w.-]+", "<correo>", detalle)
+
+
 def _en_segundo_plano(para, asunto, texto):
     # aparte: así la respuesta tarda lo mismo exista o no la cuenta
     def intento():
         try:
             mandar(para, asunto, texto)
         except Exception as e:
-            print(f"No se pudo enviar un correo: {type(e).__name__}", file=sys.stderr)
+            print(f"No se pudo enviar un correo: {_motivo(e)}", file=sys.stderr, flush=True)
 
     threading.Thread(target=intento, daemon=True).start()
 

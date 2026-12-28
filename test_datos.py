@@ -693,3 +693,12 @@ def test_http_panel_de_administrador(url):
     cookie = cuenta_web(url)
     assert http(f"{url}/api/admin/empresas", cookie=cookie)[0] == 403
     assert http(f"{url}/api/admin/empresas")[0] == 401
+
+
+def test_el_motivo_del_correo_fallido_no_incluye_direcciones():
+    import io
+    import urllib.error
+    import correo
+    e = urllib.error.HTTPError("u", 401, "no", {}, io.BytesIO(b'{"message":"Key not found for ana@ejemplo.test"}'))
+    motivo = correo._motivo(e)
+    assert "401" in motivo and "Key not found" in motivo and "ana@" not in motivo
