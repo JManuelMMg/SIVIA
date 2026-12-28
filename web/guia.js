@@ -16,6 +16,7 @@ const TOUR = {
   dueno: [["resumen", "[data-t=cifras]", "Lo pendiente", "Lo que falta responder y lo urgente."],
     ["resumen", "[data-t=grafica]", "Cómo van", "Cuántos registros hay en cada etapa."],
     ["", '#menu a[href="#equipo"]', "Tu equipo", "Da de alta o de baja a tus supervisores."], AYUDA],
+  cuadrilla: [["tareas", "[data-t=tareas]", "Tus tareas", "Abre un trabajo y, al terminar, sube la foto del después."], AYUDA],
   admin: [["aprobar", "[data-t=aprobar]", "Aprobar constructoras", "Revisa sus datos: solo las aprobadas aparecen a los clientes."], AYUDA],
 };
 

@@ -15,7 +15,8 @@ import datos
 
 CLAVE = "demo-sivia-2026"
 CUENTAS = {"Particular": "ana@ejemplo.test", "Dueño de constructora": "dario@ejemplo.test",
-           "Supervisor": "sam@ejemplo.test"}
+           "Supervisor": "sam@ejemplo.test", "Cuadrilla": "carla@ejemplo.test",
+           "Administrador": "adm@ejemplo.test"}
 
 
 def dibujo(color):
@@ -41,7 +42,11 @@ p._q("UPDATE usuarios SET correo_ok=1")   # cuentas de ejemplo: sin correo que c
 ana = p.usuario(ana["id"])
 p.verificar(dario["empresa_id"])
 dario = p.usuario(dario["id"])
-p.agregar_personal(dario, "Sam (ejemplo)", CUENTAS["Supervisor"], CLAVE)
+sam = p.agregar_personal(dario, "Sam (ejemplo)", CUENTAS["Supervisor"], CLAVE)
+carla = p.agregar_personal(dario, "Carla (ejemplo)", CUENTAS["Cuadrilla"], CLAVE, "cuadrilla")
+adm = p.registrar("Admin (ejemplo)", CUENTAS["Administrador"], CLAVE, acepta_aviso=True)
+p._q("UPDATE usuarios SET correo_ok=1")
+p.hacer_admin(CUENTAS["Administrador"])
 
 
 def guarda(u, tipo, donde, **k):
@@ -55,7 +60,9 @@ guarda(ana, "Bache", "Frente al número 12")
 techo = guarda(ana, "Se ve el fierro", "Losa del patio")
 p.accion(ana, techo["id"], "pedir", {"empresa_id": dario["empresa_id"], "telefono": "3311112222", "acepto": True})
 obra = p.crear_obra(dario, "Repavimentación Av. Central (ejemplo)", "Zapopan")
-guarda(dario, "Coladera sin tapa", "Cruce con la calle 3", obra_id=obra["id"])
-print("Listo. Contraseña de las tres cuentas: la constante CLAVE de este archivo.")
+tapa = guarda(dario, "Coladera sin tapa", "Cruce con la calle 3", obra_id=obra["id"])
+p.accion(sam, tapa["id"], "asignar", {"usuario_id": carla["id"]})
+p.denunciar(dario, techo["id"], "Foto de ejemplo para revisar")
+print("Listo. Contraseña de todas las cuentas: la constante CLAVE de este archivo.")
 for rol, correo in CUENTAS.items():
     print(f"  {rol:<24}{correo}")

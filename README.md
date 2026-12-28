@@ -9,8 +9,10 @@ SIVIA es una ayuda para detectar y dar seguimiento. **No dictamina la seguridad 
 |---|---|
 | Visitante | Usar la cámara sin guardar |
 | Particular | Guardar daños, medir grietas, pedir revisión, aceptar cotización, marcar planos, imprimir la hoja |
-| Supervisor | Atender solicitudes, cotizar, registrar obras y fotos del después |
+| Cuadrilla | Ver sus trabajos asignados, medir y subir la foto del después |
+| Supervisor | Atender solicitudes, cotizar, asignar cuadrillas, registrar obras y fotos del después, denunciar |
 | Dueño de constructora | Lo del supervisor, más resumen, equipo, datos de la empresa y bitácora |
+| Administrador | Aprobar constructoras, atender denuncias, dar de baja cuentas y ver la bitácora (entra con código por correo) |
 
 Incluye un tutorial paso a paso y un asistente («Siv») que responde con textos preparados; no usa IA.
 
@@ -23,7 +25,7 @@ Con un archivo `.env` (ver `.env.example`) usa PostgreSQL y un bucket S3. Sin é
 
 Las constructoras no aparecen para los clientes hasta que alguien las apruebe. Para tener un **administrador** que lo
 haga desde la página: crea una cuenta normal, confirma su correo y ejecuta `python admin.py correo@ejemplo.com`.
-El administrador no ve registros, fotos ni planos de nadie. (`python verificar.py` sigue sirviendo por consola.)
+El administrador no ve registros, fotos ni planos de nadie, salvo la foto de una denuncia (queda en la bitácora). (`python verificar.py` sigue sirviendo por consola.)
 
 ## Probar con datos de ejemplo (solo local)
 
@@ -59,7 +61,7 @@ el límite por persona vea la dirección real del visitante (`SIVIA_PROXIES`, sa
 
 - El detector sugiere daños de **calle**. Para concreto todavía no hay modelo: la persona elige.
 - La lectura de PDF baja librerías de unpkg.com.
-- No incluye cámaras de obra, plan de pago ni correos de aviso.
+- No incluye cámaras de obra ni plan de pago.
 
 ## Pruebas
 

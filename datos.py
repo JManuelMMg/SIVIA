@@ -38,12 +38,14 @@ DANOS = {
     "Grieta en pavimento": ("espera", "vial", "Repórtala antes de que se vuelva bache."),
 }
 URGENCIAS = ("urgente", "pronto", "espera")
-EMPRESA = ("supervisor", "dueno")
+EMPRESA = ("supervisor", "dueno")          # deciden; la cuadrilla solo atiende lo que le asignan
+PERSONAL = ("cuadrilla", "supervisor")     # a quién invita y da de baja el dueño
 CON_CONTACTO = ("aceptado", "cotizado", "contratado", "atendido", "cerrado")
 MARCAS = ("circulo", "flecha", "punto", "lapiz")
 SUBIDAS_AL_DIA = 50          # fotos y planos por cuenta
 MINUTOS_CODIGO = 30
-ASUNTOS = {"confirmar": "Confirma tu correo en SIVIA", "recuperar": "Cambia tu contraseña de SIVIA"}
+ASUNTOS = {"confirmar": "Confirma tu correo en SIVIA", "recuperar": "Cambia tu contraseña de SIVIA",
+           "entrar": "Tu código para entrar a SIVIA"}
 CODIGO_MALO = "El código no es válido o ya venció. Pide uno nuevo."
 
 
@@ -100,7 +102,9 @@ TABLAS = """
     CREATE TABLE IF NOT EXISTS danos(id {id}, creado TEXT, autor_id INTEGER,
       empresa_id INTEGER, obra_id INTEGER, dano TEXT, donde TEXT, estado TEXT, municipio TEXT, urgencia TEXT,
       foto TEXT, foto_despues TEXT, paso TEXT, constructora_id INTEGER, telefono TEXT, monto DOUBLE PRECISION,
-      dias DOUBLE PRECISION, motivo TEXT, plano_id INTEGER);
+      dias DOUBLE PRECISION, motivo TEXT, plano_id INTEGER, asignado_id INTEGER);
+    CREATE TABLE IF NOT EXISTS denuncias(id {id}, fecha TEXT, dano_id INTEGER, usuario_id INTEGER,
+      motivo TEXT, resuelta TEXT);
     CREATE TABLE IF NOT EXISTS medidas(id {id}, dano_id INTEGER, fecha TEXT, mm DOUBLE PRECISION);
     CREATE TABLE IF NOT EXISTS testigos(dano_id INTEGER, usuario_id INTEGER, UNIQUE(dano_id, usuario_id));
     CREATE TABLE IF NOT EXISTS planos(id {id}, autor_id INTEGER, empresa_id INTEGER,
@@ -128,11 +132,12 @@ class Plataforma:
             if sentencia.strip():
                 self._q(sentencia.strip().replace("{id}", self.bd.identidad))
         # bases creadas antes: se agregan las columnas; sus cuentas quedan como confirmadas
-        for columna in ("correo_ok INTEGER DEFAULT 1", "acepto_aviso TEXT"):
+        for tabla, columna in (("usuarios", "correo_ok INTEGER DEFAULT 1"), ("usuarios", "acepto_aviso TEXT"),
+                               ("danos", "asignado_id INTEGER")):
             try:
-                self._q(f"SELECT {columna.split()[0]} FROM usuarios LIMIT 1")
+                self._q(f"SELECT {columna.split()[0]} FROM {tabla} LIMIT 1")
             except Exception:
-                self._q(f"ALTER TABLE usuarios ADD COLUMN {columna}")
+                self._q(f"ALTER TABLE {tabla} ADD COLUMN {columna}")
 
     def borrar_esquema_de_pruebas(self):
         self.bd.borrar_esquema()
@@ -298,6 +303,16 @@ class Plataforma:
         self.fallos.pop(correo, None)
         return self.usuario(u["id"])
 
+    def segundo_paso(self, u, codigo):
+        """Doble paso del administrador: además de la contraseña, un código que llega a su correo."""
+        if u["rol"] != "admin":
+            return True
+        if not codigo:
+            self._manda_codigo(u, "entrar")
+            return False
+        self._usa_codigo(u["id"], "entrar", codigo)
+        return True
+
     def abrir_sesion(self, u):
         t = secrets.token_urlsafe(32)
         self._nuevo("sesiones", token=_token(t), usuario_id=u["id"], vence=time.time() + 8 * 3600)
@@ -337,6 +352,11 @@ class Plataforma:
     def puede_ver_archivo(self, u, nombre):
         if not u:
             return False
+        if u["rol"] == "admin":      # solo la foto de algo denunciado y sin resolver, y queda anotado
+            visto = any(nombre == n["foto"] for n in self.lista_denuncias(u))
+            if visto:
+                self._anota_admin(u, "abrió la foto de una denuncia")
+            return visto
         return any(nombre in (d["foto"], d["foto_despues"]) for d in self._visibles(u)) or \
             any(p["archivo"] == nombre for p in self.lista_planos(u))
 
@@ -346,6 +366,9 @@ class Plataforma:
             return []          # administra empresas; no ve los registros de nadie
         if u["rol"] == "particular":
             return self._q("SELECT * FROM danos WHERE autor_id=?", u["id"])
+        if u["rol"] == "cuadrilla":
+            return self._q("SELECT * FROM danos WHERE asignado_id=? AND (empresa_id=? OR constructora_id=?)",
+                           u["id"], u["empresa_id"], u["empresa_id"])
         return self._q("SELECT * FROM danos WHERE empresa_id=? OR constructora_id=?", u["empresa_id"], u["empresa_id"])
 
     def _presenta(self, u, d):
@@ -368,6 +391,12 @@ class Plataforma:
             marcas = ",".join("?" * len(empresas))
             nombres = {e["id"]: e["nombre"] for e in
                        self._q(f"SELECT id,nombre FROM empresas WHERE id IN ({marcas})", *empresas)}
+        asignados = {}
+        ids_personal = sorted({d["asignado_id"] for d in filas if d["asignado_id"]})
+        if ids_personal and u["rol"] != "particular":
+            marcas = ",".join("?" * len(ids_personal))
+            asignados = {p["id"]: p["nombre"] for p in
+                         self._q(f"SELECT id,nombre FROM usuarios WHERE id IN ({marcas})", *ids_personal)}
         salida = []
         for d in filas:
             d = dict(d)
@@ -378,6 +407,12 @@ class Plataforma:
                 d["constructora"] = nombres[d["constructora_id"]]
             if u["rol"] in EMPRESA and not d["empresa_id"] and d["paso"] not in CON_CONTACTO:
                 d["donde"] = d["telefono"] = None          # hasta aceptar, sin dirección ni teléfono
+            if u["rol"] == "cuadrilla":
+                d["telefono"] = d["monto"] = d["dias"] = None   # va al lugar; no habla de dinero
+            if u["rol"] == "particular":
+                d.pop("asignado_id")
+            else:
+                d["asignado"] = asignados.get(d["asignado_id"])
             d.pop("autor_id")
             salida.append(d)
         return salida
@@ -421,6 +456,7 @@ class Plataforma:
         self._sesion_requerida(u)
         d = self._busca_dano(u, rid)
         particular, paso = u["rol"] == "particular", d["paso"]
+        gestor, cuadrilla = u["rol"] in EMPRESA, u["rol"] == "cuadrilla"
         obra = bool(d["empresa_id"])
         vial = DANOS[d["dano"]][1] == "vial"
 
@@ -432,7 +468,7 @@ class Plataforma:
 
         c = {}
         if nombre == "medida":
-            exige(particular or obra)
+            exige(particular or obra)          # la cuadrilla solo llega a lo asignado
             if d["dano"] != "Grieta":
                 raise Error("Las medidas son para grietas.")
             self._nuevo("medidas", dano_id=rid, fecha=datetime.now().date().isoformat(),
@@ -452,19 +488,20 @@ class Plataforma:
             c = dict(paso="solicitado", constructora_id=e["id"], telefono=_telefono(x.get("telefono")),
                      plano_id=plano or None, motivo=None)
         elif nombre == "aceptar":
-            exige(not particular and not obra, "solicitado")
+            exige(gestor and not obra, "solicitado")
             c = dict(paso="aceptado")
         elif nombre == "rechazar":
-            exige(not particular and not obra, "solicitado", "aceptado", "cotizado")
+            exige(gestor and not obra, "solicitado", "aceptado", "cotizado")
             c = dict(paso="guardado", motivo=_texto(x.get("motivo"), "el motivo", 200), constructora_id=None,
-                     telefono=None, monto=None, dias=None, plano_id=None)
+                     telefono=None, monto=None, dias=None, plano_id=None,
+                     asignado_id=None)
         elif nombre == "urgencia":
-            exige(not particular)
+            exige(gestor)
             if x.get("urgencia") not in URGENCIAS:
                 raise Error("Elige la urgencia.")
             c = dict(urgencia=x["urgencia"])
         elif nombre == "cotizar":
-            exige(not particular and not obra, "aceptado", "cotizado")
+            exige(gestor and not obra, "aceptado", "cotizado")
             c = dict(paso="cotizado", monto=_numero(x.get("monto"), "el monto", 1e8),
                      dias=_numero(x.get("dias"), "los días", 3650))
         elif nombre == "contratar":
@@ -473,6 +510,13 @@ class Plataforma:
         elif nombre == "entregar":
             exige(particular and vial, "guardado")
             c = dict(paso="entregado")
+        elif nombre == "asignar":
+            exige(gestor, *(("guardado",) if obra else ("contratado",)))
+            quien = x.get("usuario_id")
+            if quien and not self._uno("SELECT 1 FROM usuarios WHERE id=? AND empresa_id=? AND rol='cuadrilla' "
+                                       "AND activo=1", quien, u["empresa_id"]):
+                raise Error("Elige a alguien de tu cuadrilla.", 404)
+            c = dict(asignado_id=quien or None)
         elif nombre == "atender":
             if particular:
                 # solo lo que nadie más está atendiendo
@@ -483,10 +527,10 @@ class Plataforma:
             if not particular:
                 c["foto_despues"] = self._imagen(x.get("foto"))
         elif nombre == "cerrar":
-            exige(not particular or not d["constructora_id"], "atendido")
+            exige(gestor or (particular and not d["constructora_id"]), "atendido")
             c = dict(paso="cerrado")
         elif nombre == "reabrir":
-            exige(not particular or not d["constructora_id"], "atendido", "cerrado")
+            exige(gestor or (particular and not d["constructora_id"]), "atendido", "cerrado")
             c = dict(paso="guardado" if not d["constructora_id"] else "contratado")
         else:
             raise Error("Acción desconocida.", 404)
@@ -494,9 +538,64 @@ class Plataforma:
             self._cambia("danos", rid, **c)
         self._anota(u["empresa_id"], u, f"{nombre} en daño {rid}")
         nuevo = self._uno("SELECT * FROM danos WHERE id=?", rid)
+        self._avisa(u, nombre, d, nuevo)
         if nombre == "rechazar":
             return {"id": rid, "paso": "rechazado"}
         return self._presenta(u, nuevo)
+
+    # ---------- avisos por correo ----------
+    def _avisa(self, u, accion, antes, d):
+        """Aviso del cambio a quien le toca. Sin direcciones, teléfonos ni fotos: solo el folio."""
+        folio = f"SIVIA-{d['id']:05d}"
+        al_cliente = {"aceptar": "La constructora aceptó tu solicitud", "cotizar": "Ya tienes una cotización",
+                      "rechazar": "La constructora no puede atender tu solicitud",
+                      "atender": "Marcaron tu daño como atendido"}
+        al_dueno = {"pedir": "Te llegó una solicitud de revisión", "contratar": "Aceptaron tu cotización"}
+        if accion == "asignar":
+            ids, texto = [d["asignado_id"]], "Te asignaron un trabajo"
+        elif accion in al_dueno:
+            ids = [f["id"] for f in self._q("SELECT id FROM usuarios WHERE empresa_id=? AND rol='dueno'",
+                                            d["constructora_id"])]
+            texto = al_dueno[accion]
+        elif accion in al_cliente and not antes["empresa_id"] and u["id"] != antes["autor_id"]:
+            ids, texto = [antes["autor_id"]], al_cliente[accion]
+        else:
+            return
+        for uid in filter(None, ids):
+            destino = self._uno("SELECT correo FROM usuarios WHERE id=? AND activo=1", uid)
+            if destino:
+                self.enviar(destino["correo"], f"SIVIA {folio}: {texto.lower()}",
+                            f"{texto} (folio {folio}). Entra a SIVIA para ver el detalle.")
+
+    # ---------- denuncias ----------
+    def denunciar(self, u, rid, motivo):
+        self._sesion_requerida(u, *EMPRESA)
+        self._busca_dano(u, rid)
+        self.limitar(f"denuncia:{u['id']}", 10, 86400)
+        if not self._uno("SELECT 1 FROM denuncias WHERE dano_id=? AND resuelta IS NULL", rid):
+            self._nuevo("denuncias", fecha=datetime.now().isoformat(timespec="minutes"), dano_id=rid,
+                        usuario_id=u["id"], motivo=_texto(motivo, "el motivo", 200))
+        self._anota(u["empresa_id"], u, f"denunció el daño {rid}")
+
+    def lista_denuncias(self, u):
+        self._sesion_requerida(u, "admin")
+        return self._q("SELECT n.id, n.fecha, n.motivo, n.dano_id, d.dano, d.foto, d.municipio, d.estado, "
+                       "q.nombre AS denuncia FROM denuncias n JOIN danos d ON d.id=n.dano_id "
+                       "JOIN usuarios q ON q.id=n.usuario_id WHERE n.resuelta IS NULL ORDER BY n.id")
+
+    def resolver_denuncia(self, u, nid, borrar):
+        self._sesion_requerida(u, "admin")
+        n = self._uno("SELECT * FROM denuncias WHERE id=? AND resuelta IS NULL", nid)
+        if not n:
+            raise Error("Esa denuncia ya se atendió.", 404)
+        if borrar:
+            d = self._uno("SELECT foto,foto_despues FROM danos WHERE id=?", n["dano_id"])
+            for tabla, campo in (("medidas", "dano_id"), ("testigos", "dano_id"), ("danos", "id")):
+                self._q(f"DELETE FROM {tabla} WHERE {campo}=?", n["dano_id"])
+            for nombre in filter(None, (d["foto"], d["foto_despues"])):
+                self.almacen.borrar(nombre)
+        self._cambia("denuncias", nid, resuelta="borrado" if borrar else "descartada")
+        self._anota_admin(u, f"denuncia {nid}: {'borró el daño' if borrar else 'descartó'} {n['dano_id']}")
 
     # ---------- calle ----------
     def _mismo(self, u, tipo, estado, municipio):
@@ -546,16 +645,23 @@ class Plataforma:
         return self._q("SELECT id,nombre,correo,rol,activo FROM usuarios WHERE empresa_id=? ORDER BY id",
                        u["empresa_id"])
 
-    def agregar_personal(self, u, nombre, correo, clave):
+    def cuadrilla(self, u):
+        self._sesion_requerida(u, *EMPRESA)
+        return self._q("SELECT id,nombre FROM usuarios WHERE empresa_id=? AND rol='cuadrilla' AND activo=1 "
+                       "ORDER BY nombre", u["empresa_id"])
+
+    def agregar_personal(self, u, nombre, correo, clave, rol="supervisor"):
         self._sesion_requerida(u, "dueno")
+        if rol not in PERSONAL:
+            raise Error("Elige si es cuadrilla o supervisor.")
         nombre, correo = self._valida_cuenta(nombre, correo, clave)
-        nuevo = self._crear_usuario(nombre, correo, clave, "supervisor", u["empresa_id"], confirmado=True)
+        nuevo = self._crear_usuario(nombre, correo, clave, rol, u["empresa_id"], confirmado=True)
         self._anota(u["empresa_id"], u, f"dio de alta a {nombre}")
         return nuevo
 
     def activar_personal(self, u, uid, activo):
         self._sesion_requerida(u, "dueno")
-        otro = self._uno("SELECT * FROM usuarios WHERE id=? AND empresa_id=? AND rol='supervisor'", uid,
+        otro = self._uno("SELECT * FROM usuarios WHERE id=? AND empresa_id=? AND rol IN ('cuadrilla','supervisor')", uid,
                          u["empresa_id"])
         if not otro:
             raise Error("No existe esa persona en tu equipo.", 404)
@@ -601,6 +707,30 @@ class Plataforma:
         self.verificar(empresa_id, bool(valor))
         self._anota(empresa_id, u, "aprobó la empresa" if valor else "suspendió la empresa")
 
+    def _anota_admin(self, u, accion):
+        self._nuevo("bitacora", fecha=datetime.now().isoformat(timespec="minutes"), empresa_id=None,
+                    usuario=u["nombre"], accion=accion)
+
+    def usuarios_admin(self, u):
+        self._sesion_requerida(u, "admin")
+        return self._q("SELECT id,nombre,correo,rol,activo FROM usuarios ORDER BY id DESC LIMIT 500")
+
+    def activar_usuario(self, u, uid, activo):
+        self._sesion_requerida(u, "admin")
+        otro = self._uno("SELECT nombre,rol FROM usuarios WHERE id=?", uid)
+        if not otro:
+            raise Error("No existe esa cuenta.", 404)
+        if otro["rol"] == "admin":
+            raise Error("A un administrador no se le da de baja desde aquí.", 403)
+        self._cambia("usuarios", uid, activo=int(bool(activo)))
+        self._q("DELETE FROM sesiones WHERE usuario_id=?", uid)
+        self._anota_admin(u, f"{'reactivó' if activo else 'dio de baja'} la cuenta {uid}")
+
+    def bitacora_admin(self, u):
+        self._sesion_requerida(u, "admin")
+        return self._q("SELECT b.fecha,b.usuario,b.accion,e.nombre AS empresa FROM bitacora b "
+                       "LEFT JOIN empresas e ON e.id=b.empresa_id ORDER BY b.id DESC LIMIT 200")
+
     # ---------- planos ----------
     def lista_planos(self, u):
         self._sesion_requerida(u)
@@ -608,6 +738,10 @@ class Plataforma:
             return []
         if u["rol"] == "particular":
             filas = self._q("SELECT * FROM planos WHERE autor_id=? ORDER BY id DESC", u["id"])
+        elif u["rol"] == "cuadrilla":      # solo los planos de lo que tiene asignado
+            filas = self._q("SELECT * FROM planos WHERE id IN (SELECT plano_id FROM danos WHERE asignado_id=? "
+                            "AND (empresa_id=? OR constructora_id=?)) ORDER BY id DESC",
+                            u["id"], u["empresa_id"], u["empresa_id"])
         else:   # los de la empresa y los adjuntos a solicitudes que tiene abiertas
             filas = self._q("SELECT * FROM planos WHERE empresa_id=? OR id IN (SELECT plano_id FROM danos WHERE "
                             "constructora_id=?) ORDER BY id DESC", u["empresa_id"], u["empresa_id"])

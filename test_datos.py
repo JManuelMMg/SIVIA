@@ -702,3 +702,74 @@ def test_el_motivo_del_correo_fallido_no_incluye_direcciones():
     e = urllib.error.HTTPError("u", 401, "no", {}, io.BytesIO(b'{"message":"Key not found for ana@ejemplo.test"}'))
     motivo = correo._motivo(e)
     assert "401" in motivo and "Key not found" in motivo and "ana@" not in motivo
+
+
+def test_cuadrilla_solo_ve_y_atiende_lo_asignado(p, ana):
+    d = constructora(p)
+    s = supervisor(p, d)
+    c = p.agregar_personal(d, "Carla", "carla@ejemplo.test", CLAVE, "cuadrilla")
+    obra = p.crear_obra(d, "Obra", "Zapopan")
+    mio, otro = dano(p, s, obra_id=obra["id"]), dano(p, s, obra_id=obra["id"])
+    assert p.lista_danos(c) == []
+    p.buzon.clear()
+    p.accion(s, mio["id"], "asignar", {"usuario_id": c["id"]})
+    assert p.buzon[-1][0] == "carla@ejemplo.test"
+    assert [x["id"] for x in p.lista_danos(c)] == [mio["id"]]
+    assert p.puede_ver_archivo(c, mio["foto"]) and not p.puede_ver_archivo(c, otro["foto"])
+    for accion, cuerpo in (("urgencia", {"urgencia": "espera"}), ("asignar", {"usuario_id": c["id"]}),
+                           ("cerrar", {}), ("reabrir", {})):
+        with pytest.raises(Error):
+            p.accion(c, mio["id"], accion, cuerpo)
+    for prohibido in (lambda: dano(p, c, obra_id=obra["id"]), lambda: p.lista_obras(c), lambda: p.equipo(c)):
+        with pytest.raises(Error):
+            prohibido()
+    assert p.accion(c, mio["id"], "atender", {"foto": foto()})["paso"] == "atendido"
+    with pytest.raises(Error):      # no se asigna a quien no es de la cuadrilla
+        p.accion(s, otro["id"], "asignar", {"usuario_id": ana["id"]})
+
+
+def test_la_cuadrilla_no_ve_telefono_ni_acepta_solicitudes(p, ana):
+    d = constructora(p)
+    c = p.agregar_personal(d, "Carla", "carla@ejemplo.test", CLAVE, "cuadrilla")
+    r = pedir(p, ana, dano(p, ana), d)
+    p.accion(d, r["id"], "aceptar", {})
+    p.accion(d, r["id"], "cotizar", {"monto": 100, "dias": 2})
+    p.buzon.clear()
+    p.accion(ana, r["id"], "contratar", {})
+    assert p.buzon[-1][0] == "dueno1@ejemplo.test"
+    p.accion(d, r["id"], "asignar", {"usuario_id": c["id"]})
+    visto = p.lista_danos(c)[0]
+    assert visto["telefono"] is None and visto["monto"] is None and visto["donde"]
+    p.buzon.clear()
+    p.accion(c, r["id"], "atender", {"foto": foto()})
+    assert p.buzon[-1][0] == "ana@ejemplo.test" and "Calle Falsa" not in p.buzon[-1][1]
+
+
+def test_el_administrador_entra_con_codigo(p):
+    a = admin(p)
+    assert p.segundo_paso(a, None) is False
+    with pytest.raises(Error):
+        p.segundo_paso(a, "000000" if codigo(p.buzon) != "000000" else "111111")
+    assert p.segundo_paso(a, codigo(p.buzon)) is True
+
+
+def test_denuncias_y_bajas(p, ana):
+    d = constructora(p)
+    r = pedir(p, ana, dano(p, ana), d)
+    a = admin(p)
+    with pytest.raises(Error):
+        p.denunciar(ana, r["id"], "x")
+    p.denunciar(d, r["id"], "no es un daño")
+    n = p.lista_denuncias(a)[0]
+    assert p.puede_ver_archivo(a, n["foto"])
+    p.resolver_denuncia(a, n["id"], True)
+    assert p.lista_danos(ana) == [] and p.lista_denuncias(a) == []
+    assert not p.puede_ver_archivo(a, n["foto"])
+    p.activar_usuario(a, ana["id"], False)
+    with pytest.raises(Error):
+        p.entrar("ana@ejemplo.test", CLAVE)
+    with pytest.raises(Error):
+        p.activar_usuario(a, a["id"], False)
+    with pytest.raises(Error):
+        p.usuarios_admin(d)
+    assert any("borró" in x["accion"] for x in p.bitacora_admin(a))

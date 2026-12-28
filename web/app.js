@@ -27,7 +27,7 @@ const lista = (nombre, pares, props = {}) => h("select", { name: nombre, ...prop
 const nivel = u => h("span", { class: `nivel ${u}` }, { urgente: "Urgente", pronto: "Pronto", espera: "Puede esperar" }[u]);
 const pesos = n => Number(n).toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
 const empresa = () => yo && (yo.rol === "supervisor" || yo.rol === "dueno");
-const primera = () => ({ particular: "mias", supervisor: "solicitudes", dueno: "resumen", admin: "aprobar" })[yo.rol];
+const primera = () => ({ particular: "mias", cuadrilla: "tareas", supervisor: "solicitudes", dueno: "resumen", admin: "aprobar" })[yo.rol];
 
 let reloj;
 function avisar(t) {
@@ -146,9 +146,18 @@ function inicio() {
 }
 
 async function entrar(datos, ruta) {
-  yo = await api(ruta, datos);
+  const r = await api(ruta, datos);
+  if (r.doble) return doblePaso(datos);
+  yo = r;
   location.hash = primera();
   pintar();
+}
+
+// El administrador entra en dos pasos: contraseña y un código que le llega por correo.
+function doblePaso(datos) {
+  pon(vista, h("section", { class: "caja estrecha" }, h("h2", {}, "Revisa tu correo"),
+    h("p", { class: "gris" }, `Enviamos un código de 6 números a ${datos.correo}.`),
+    formulario([campo("Código", entrada("codigo", { required: "", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6" }))], "Entrar", d => entrar({ ...datos, codigo: d.codigo }, "/api/entrar"))));
 }
 
 function cuentaNueva() {
@@ -312,7 +321,8 @@ async function reportar() {
   cat.addEventListener("change", avance);
   imagen.addEventListener("load", () => setTimeout(avance, 800));
   let datosFormulario;
-  if (!yo) datosFormulario = h("p", {}, "Para guardar el registro y darle seguimiento, ", h("a", { href: "#acceso" }, "entra o crea tu cuenta"), ".");
+  if (yo?.rol === "cuadrilla" || yo?.rol === "admin") datosFormulario = h("p", { class: "gris" }, "Aquí puedes probar la cámara; los registros los crea tu supervisor.");
+  else if (!yo) datosFormulario = h("p", {}, "Para guardar el registro y darle seguimiento, ", h("a", { href: "#acceso" }, "entra o crea tu cuenta"), ".");
   else if (empresa() && !obras.length) datosFormulario = h("p", {}, "Primero ", h("a", { href: "#obras" }, "crea una obra"), " para guardar daños en ella.");
   else {
     const lugar = empresa()
@@ -346,7 +356,7 @@ function fila(d, recargar) {
 const listado = (filas, vacio) => filas.length ? h("div", { class: "lista" }, filas) : h("p", { class: "caja gris" }, vacio);
 
 function detalle(d, recargar) {
-  const vial = d.categoria === "vial", obra = empresa() && !d.constructora;
+  const vial = d.categoria === "vial", cuadrilla = yo.rol === "cuadrilla", obra = (empresa() || cuadrilla) && !d.constructora;
   const pasos = vial && !obra ? ["guardado", "entregado", "atendido", "cerrado"] : obra ? ["guardado", "atendido", "cerrado"] : ["guardado", "solicitado", "aceptado", "cotizado", "contratado", "atendido", "cerrado"];
   const va = pasos.indexOf(d.paso);
   const hacer = async (accion, cuerpo = {}) => {
@@ -362,27 +372,41 @@ function detalle(d, recargar) {
     acciones.push(formulario([campo("Monto en pesos", entrada("monto", { type: "number", min: "1", required: "" })), campo("Días de trabajo", entrada("dias", { type: "number", min: "1", required: "" }))], "Enviar cotización", v => hacer("cotizar", v)));
   if (empresa() && !obra && ["solicitado", "aceptado", "cotizado"].includes(d.paso))
     acciones.push(formulario([campo("Motivo del rechazo", entrada("motivo", { required: "" }))], "Rechazar", v => hacer("rechazar", v)));
-  if (empresa()) {
+  const subirDespues = () => {
+    const f = entrada("foto", { type: "file", accept: "image/*", required: "" });
+    return formulario([campo("Foto del después", f)], "Marcar atendido", async () => hacer("atender", { foto: sinPrefijo(await reducir(f.files[0])) }));
+  };
+  if (cuadrilla) {
+    if ((obra && d.paso === "guardado") || d.paso === "contratado") acciones.push(subirDespues());
+  } else if (empresa()) {
     const u = lista("urgencia", [["urgente", "Urgente"], ["pronto", "Pronto"], ["espera", "Puede esperar"]]);
     u.value = d.urgencia;
     u.onchange = () => hacer("urgencia", { urgencia: u.value });
     acciones.push(campo("Urgencia confirmada", u));
     if ((obra && d.paso === "guardado") || d.paso === "contratado") {
-      const f = entrada("foto", { type: "file", accept: "image/*", required: "" });
-      acciones.push(formulario([campo("Foto del después", f)], "Marcar atendido", async () => hacer("atender", { foto: sinPrefijo(await reducir(f.files[0])) })));
+      const sitio = h("div");
+      api("/api/cuadrilla").then(gente => {
+        if (!gente.length) return sitio.append(h("p", { class: "gris" }, "El dueño puede invitar cuadrillas en «Equipo»."));
+        const q = lista("usuario_id", [["", "Sin asignar"], ...gente.map(g => [g.id, g.nombre])], { onchange: () => hacer("asignar", { usuario_id: Number(q.value) || null }) });
+        q.value = d.asignado_id ?? "";
+        sitio.append(campo("Cuadrilla asignada", q));
+      }).catch(e => avisar(e.message));
+      acciones.push(sitio, subirDespues());
     }
+    if (d.paso !== "cerrado") acciones.push(h("details", {}, h("summary", {}, "Denunciar contenido"),
+      formulario([campo("Qué tiene de malo", entrada("motivo", { required: "", maxlength: "200" }))], "Enviar denuncia", async v => { await api(`/api/danos/${d.id}/denunciar`, v); avisar("Denuncia enviada."); })));
   } else {
     if (d.paso === "guardado" && !vial) acciones.push(boton("Pedir revisión a una constructora", () => pedir(d, recargar), "principal"));
     if (d.paso === "cotizado") acciones.push(boton("Aceptar cotización", () => hacer("contratar"), "principal"));
     if (vial && d.paso === "guardado") acciones.push(boton("Ya entregué la hoja al municipio", () => hacer("entregar")));
     if (!d.constructora && ["guardado", "entregado"].includes(d.paso)) acciones.push(boton("Ya lo arreglaron", () => hacer("atender")));
   }
-  const propio = !d.constructora || empresa();
+  const propio = !cuadrilla && (!d.constructora || empresa());
   if (d.paso === "atendido" && propio) acciones.push(boton("Cerrar", () => hacer("cerrar"), "principal"));
   if (["atendido", "cerrado"].includes(d.paso) && propio) acciones.push(boton("Reabrir", () => hacer("reabrir")));
 
   const medidas = [];
-  if (d.dano === "Grieta" && (!empresa() || obra)) {
+  if (d.dano === "Grieta" && (yo.rol === "particular" || obra)) {
     const m = d.medidas, crecio = m.length > 1 ? +(m.at(-1).mm - m[0].mm).toFixed(1) : null;
     medidas.push(h("h3", {}, "¿Está creciendo?"), h("p", { class: "gris" }, "Mide el ancho con una regla, siempre en el mismo punto."),
       m.map(x => h("div", {}, `${x.fecha}: ${x.mm} mm`)),
@@ -397,6 +421,7 @@ function detalle(d, recargar) {
     h("div", { class: "fotos" }, h("img", { src: `/archivos/${d.foto}`, alt: "Antes" }), d.foto_despues ? h("img", { src: `/archivos/${d.foto_despues}`, alt: "Después" }) : null),
     d.constructora && !empresa() ? h("p", {}, `Constructora: ${d.constructora}`) : null,
     d.motivo && !empresa() ? h("p", { class: "error" }, `Solicitud rechazada: ${d.motivo}`) : null,
+    d.asignado ? h("p", { class: "gris" }, `Cuadrilla: ${d.asignado}`) : null,
     d.monto ? h("h3", {}, `Cotización: ${pesos(d.monto)} · ${d.dias} días`) : null,
     empresa() && d.telefono ? h("p", {}, `Teléfono del cliente: ${d.telefono}`) : null,
     ...acciones, ...medidas.flat().filter(Boolean),
@@ -480,6 +505,13 @@ async function solicitudes() {
   })));
 }
 
+async function tareas() {
+  const danos = await api("/api/danos");
+  const pendientes = danos.filter(d => !["atendido", "cerrado"].includes(d.paso)), hechas = danos.filter(d => !pendientes.includes(d));
+  pon(vista, h("h2", {}, "Mis tareas"), h("div", { "data-t": "tareas" }, listado(pendientes.map(d => fila(d, tareas)), "No tienes trabajos pendientes.")),
+    hechas.length ? [h("h3", {}, "Hechas"), listado(hechas.map(d => fila(d, tareas)))] : null);
+}
+
 // ---------- constructora ----------
 async function obras() {
   const [o, danos] = await Promise.all([api("/api/obras"), api("/api/danos")]);
@@ -513,10 +545,10 @@ async function resumen() {
 async function equipo() {
   const personas = await api("/api/equipo");
   pon(vista, h("h2", {}, "Equipo"), h("div", { class: "rej" },
-    h("div", { class: "lista" }, personas.map(p => h("div", { class: "item" }, h("span", { class: "texto" }, h("b", {}, p.nombre), h("br"), h("span", { class: "gris" }, `${p.correo} · ${p.rol === "dueno" ? "Dueño" : "Supervisor"}${p.activo ? "" : " · de baja"}`)),
-      p.rol === "supervisor" ? boton(p.activo ? "Dar de baja" : "Reactivar", async () => { await api(`/api/equipo/${p.id}`, { activo: !p.activo }); await equipo(); }) : null))),
-    h("section", { class: "caja" }, h("h3", {}, "Agregar supervisor"), h("p", { class: "gris" }, "Entrégale su contraseña en persona."),
-      formulario(cuentaNueva(), "Agregar", async d => { await api("/api/equipo", d); await equipo(); }))));
+    h("div", { class: "lista" }, personas.map(p => h("div", { class: "item" }, h("span", { class: "texto" }, h("b", {}, p.nombre), h("br"), h("span", { class: "gris" }, `${p.correo} · ${ROLES[p.rol]}${p.activo ? "" : " · de baja"}`)),
+      p.rol !== "dueno" ? boton(p.activo ? "Dar de baja" : "Reactivar", async () => { await api(`/api/equipo/${p.id}`, { activo: !p.activo }); await equipo(); }) : null))),
+    h("section", { class: "caja" }, h("h3", {}, "Invitar personal"), h("p", { class: "gris" }, "Entrégale su contraseña en persona."),
+      formulario([campo("Puesto", lista("rol", [["cuadrilla", "Cuadrilla"], ["supervisor", "Supervisor"]])), cuentaNueva()], "Agregar", async d => { await api("/api/equipo", d); await equipo(); }))));
 }
 
 async function datosEmpresa() {
@@ -547,6 +579,32 @@ async function aprobar() {
     h("div", { "data-t": "aprobar" }, listado(empresas.map(fila), "Todavía no se registra ninguna constructora.")));
 }
 
+const ROLES = { particular: "Particular", cuadrilla: "Cuadrilla", supervisor: "Supervisor", dueno: "Dueño", admin: "Administrador" };
+const intenta = async (accion, despues) => { try { await accion(); await despues(); } catch (e) { avisar(e.message); } };
+const tabla = filas => h("div", { class: "caja", style: "overflow-x:auto" }, h("table", {}, filas.map(f => h("tr", {}, f.map(c => h("td", {}, c))))));
+
+async function usuarios() {
+  const todos = await api("/api/admin/usuarios");
+  pon(vista, h("h2", {}, "Usuarios"), h("div", { class: "lista" }, todos.map(p => h("div", { class: "item" },
+    h("span", { class: "texto" }, h("b", {}, p.nombre), h("br"), h("span", { class: "gris" }, `${p.correo} · ${ROLES[p.rol]}${p.activo ? "" : " · de baja"}`)),
+    p.rol === "admin" ? null : boton(p.activo ? "Dar de baja" : "Reactivar", () => intenta(() => api(`/api/admin/usuarios/${p.id}`, { activo: !p.activo }), usuarios))))));
+}
+
+async function denuncias() {
+  const todas = await api("/api/admin/denuncias");
+  const resolver = (n, borrar) => intenta(() => api(`/api/admin/denuncias/${n.id}`, { borrar }), denuncias);
+  pon(vista, h("h2", {}, "Denuncias"), listado(todas.map(n => h("div", { class: "item" },
+    h("img", { class: "mini", src: `/archivos/${n.foto}`, alt: "Foto denunciada" }),
+    h("span", { class: "texto" }, h("b", {}, `${n.dano} · ${n.municipio}, ${n.estado}`), h("br"), h("span", { class: "gris" }, `«${n.motivo}» · ${n.denuncia} · ${n.fecha.replace("T", " ")}`)),
+    boton("Descartar", () => resolver(n, false)),
+    boton("Borrar registro", () => { if (confirm("Se borra el registro y sus fotos. No se puede deshacer.")) resolver(n, true); }))), "No hay denuncias pendientes."));
+}
+
+async function movimientos() {
+  const b = await api("/api/admin/bitacora");
+  pon(vista, h("h2", {}, "Bitácora"), tabla(b.map(x => [x.fecha.replace("T", " "), x.empresa || "SIVIA", x.usuario, x.accion])));
+}
+
 // ---------- planos ----------
 async function paginaAImagen(archivo, pagina) {
   if (archivo.type !== "application/pdf") return reducir(archivo, 2400);
@@ -573,6 +631,7 @@ async function planos(elegido) {
   });
   const lado = h("section", { class: "caja" }, h("h3", {}, "Subir plano o croquis"), subir,
     todos.length ? campo("Ver plano", Object.assign(lista("ver", todos.map(p => [p.id, p.nombre])), { value: String(actual.id), onchange: e => planos(Number(e.target.value)) })) : null);
+  if (yo.rol === "cuadrilla") lado.replaceChildren(h("h3", {}, "Planos de tus trabajos"), todos.length ? lado.lastChild : h("p", { class: "gris" }, "Ninguno por ahora."));
   if (!actual) { pon(vista, h("h2", {}, "Planos"), h("div", { class: "rej" }, lado, h("p", { class: "caja gris" }, "Sube un plano para señalar dónde está cada falla."))); return; }
 
   let marcas = structuredClone(actual.marcas), trazo = null;
@@ -634,9 +693,10 @@ async function planos(elegido) {
 
 // ---------- navegación ----------
 const mias = () => registros("Mis revisiones", () => true, "Todavía no guardas ningún daño.");
-const PANTALLAS = { aprobar, inicio, acceso, recuperar, privacidad, constructora, reportar, mias, planos, solicitudes, obras, resumen, equipo, empresa: datosEmpresa };
+const PANTALLAS = { aprobar, inicio, acceso, recuperar, privacidad, constructora, reportar, mias, planos, solicitudes, obras, resumen, equipo, empresa: datosEmpresa, tareas, usuarios, denuncias, movimientos };
 const MENUS = {
-  admin: [["aprobar", "Constructoras"]],
+  admin: [["aprobar", "Constructoras"], ["denuncias", "Denuncias"], ["usuarios", "Usuarios"], ["movimientos", "Bitácora"]],
+  cuadrilla: [["tareas", "Mis tareas"], ["planos", "Planos"], ["reportar", "Cámara"]],
   visitante: [["inicio", "Inicio"], ["reportar", "Cámara"], ["constructora", "Soy constructora"]],
   particular: [["mias", "Mis revisiones"], ["reportar", "Reportar"], ["planos", "Mis planos"]],
   supervisor: [["solicitudes", "Solicitudes"], ["obras", "Obras"], ["planos", "Planos"], ["reportar", "Cámara"]],

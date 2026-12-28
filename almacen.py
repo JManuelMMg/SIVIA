@@ -26,6 +26,9 @@ class Disco:
     def leer(self, nombre):
         return (self.carpeta / nombre).read_bytes()
 
+    def borrar(self, nombre):
+        (self.carpeta / nombre).unlink(missing_ok=True)
+
 
 class S3:
     """Las fotos son privadas: el navegador nunca ve el bucket, las sirve el servidor tras revisar permisos."""
@@ -39,6 +42,9 @@ class S3:
 
     def leer(self, nombre):
         return self.cliente.get_object(Bucket=self.bucket, Key=self.prefijo + nombre)["Body"].read()
+
+    def borrar(self, nombre):
+        self.cliente.delete_object(Bucket=self.bucket, Key=self.prefijo + nombre)
 
 
 def del_entorno():

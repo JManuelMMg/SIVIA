@@ -155,7 +155,9 @@ class Manejador(BaseHTTPRequestHandler):
             n = p.repetidos(u, q.get("dano"), q.get("estado"), q.get("municipio", ""))
             return self._enviar(200, {"personas": n})
         listas = {"/api/danos": p.lista_danos, "/api/planos": p.lista_planos, "/api/obras": p.lista_obras,
-                  "/api/equipo": p.equipo, "/api/bitacora": p.bitacora, "/api/admin/empresas": p.empresas_admin}
+                  "/api/equipo": p.equipo, "/api/bitacora": p.bitacora, "/api/admin/empresas": p.empresas_admin,
+                  "/api/cuadrilla": p.cuadrilla, "/api/admin/usuarios": p.usuarios_admin,
+                  "/api/admin/denuncias": p.lista_denuncias, "/api/admin/bitacora": p.bitacora_admin}
         if ruta in listas:
             return self._enviar(200, listas[ruta](u))
         self._enviar(404, {"error": "No existe."})
@@ -172,6 +174,8 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta in ("/api/entrar", "/api/registro", "/api/alta-constructora"):
             if ruta == "/api/entrar":
                 u = p.entrar(x.get("correo"), x.get("clave"))
+                if not p.segundo_paso(u, x.get("codigo")):
+                    return self._enviar(200, {"doble": True})
             else:
                 p.limitar(f"alta:{self._quien()}", 5, 86400)
                 if ruta == "/api/registro":
@@ -202,6 +206,15 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta == "/api/reenviar":
             p.reenviar(u)
             return self._enviar(200, {})
+        if m := re.fullmatch(r"/api/danos/(\d+)/denunciar", ruta):
+            p.denunciar(u, int(m.group(1)), x.get("motivo"))
+            return self._enviar(200, {})
+        if m := re.fullmatch(r"/api/admin/usuarios/(\d+)", ruta):
+            p.activar_usuario(u, int(m.group(1)), x.get("activo"))
+            return self._enviar(200, {})
+        if m := re.fullmatch(r"/api/admin/denuncias/(\d+)", ruta):
+            p.resolver_denuncia(u, int(m.group(1)), x.get("borrar") is True)
+            return self._enviar(200, {})
         if m := re.fullmatch(r"/api/danos/(\d+)/([a-z]+)", ruta):
             return self._enviar(200, p.accion(u, int(m.group(1)), m.group(2), x))
         if m := re.fullmatch(r"/api/planos/(\d+)", ruta):
@@ -222,7 +235,8 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta == "/api/obras":
             return self._enviar(200, p.crear_obra(u, x.get("nombre"), x.get("municipio")))
         if ruta == "/api/equipo":
-            return self._enviar(200, p.agregar_personal(u, x.get("nombre"), x.get("correo"), x.get("clave")))
+            return self._enviar(200, p.agregar_personal(u, x.get("nombre"), x.get("correo"), x.get("clave"),
+                                                           x.get("rol") or "supervisor"))
         if ruta == "/api/empresa":
             p.editar_empresa(u, x.get("municipios"), x.get("telefono"))
             return self._enviar(200, {})
