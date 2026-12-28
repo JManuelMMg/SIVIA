@@ -3,10 +3,12 @@ Servidor de SIVIA.
 
 En tu PC:      python app.py                      (base y bucket de .env; sin .env, SQLite y disco)
                python app.py --datos datos_demo   (todo local, ignora .env)
-Publicado:     SIVIA_ESCUCHA=0.0.0.0  SIVIA_DOMINIOS=tu.dominio  (detrás de un proxy con HTTPS)
+Publicado:     SIVIA_ESCUCHA=0.0.0.0  SIVIA_DOMINIOS=tu.dominio  (detrás de un proxy con HTTPS),
+               más SMTP_* (correo), SIVIA_RESPONSABLE y SIVIA_CONTACTO (aviso de privacidad)
 """
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -18,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import almacen
+import correo
 import datos
 
 AQUI = Path(__file__).resolve().parent
@@ -92,6 +95,16 @@ class Manejador(BaseHTTPRequestHandler):
     def _host(self):
         return self.headers.get("Host", "").split(":")[0].lower()
 
+    def _quien(self):
+        """Huella de la dirección de quien llama, para los límites (no se guarda la IP)."""
+        ip = self.client_address[0]
+        if self.server.dominios:   # detrás del proxy: la dirección la agrega él al final de la lista
+            saltos = [s.strip() for s in self.headers.get("X-Forwarded-For", "").split(",") if s.strip()]
+            n = int(os.environ.get("SIVIA_PROXIES", "1"))
+            if len(saltos) >= n:
+                ip = saltos[-n]
+        return hashlib.sha256(ip.encode()).hexdigest()[:24]
+
     def _ficha(self):
         try:
             c = SimpleCookie(self.headers.get("Cookie", ""))
@@ -132,7 +145,7 @@ class Manejador(BaseHTTPRequestHandler):
         if archivo and p.puede_ver_archivo(u, archivo.group(1)):
             return self._enviar(200, p.leer_archivo(archivo.group(1)), "image/jpeg")
         if ruta == "/api/yo":
-            return self._enviar(200, {"usuario": u, "estados": datos.ESTADOS, "danos": datos.DANOS})
+            return self._enviar(200, {"usuario": u, "estados": datos.ESTADOS, "danos": datos.DANOS, "aviso": aviso()})
         if ruta == "/api/constructoras":
             return self._enviar(200, p.constructoras(q.get("estado", ""), q.get("municipio", "")))
         if ruta == "/api/repetidos":
@@ -156,21 +169,36 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta in ("/api/entrar", "/api/registro", "/api/alta-constructora"):
             if ruta == "/api/entrar":
                 u = p.entrar(x.get("correo"), x.get("clave"))
-            elif ruta == "/api/registro":
-                u = p.registrar(x.get("nombre"), x.get("correo"), x.get("clave"))
             else:
-                u = p.alta_constructora(*(x.get(k) for k in ("empresa", "estado", "municipios", "telefono",
-                                                             "nombre", "correo", "clave")))
+                p.limitar(f"alta:{self._quien()}", 5, 86400)
+                if ruta == "/api/registro":
+                    u = p.registrar(x.get("nombre"), x.get("correo"), x.get("clave"), x.get("acepta_aviso"))
+                else:
+                    u = p.alta_constructora(*(x.get(k) for k in ("empresa", "estado", "municipios", "telefono",
+                                                                 "nombre", "correo", "clave", "acepta_aviso")))
             p.cerrar_sesion(self._ficha())
             return self._enviar(200, u, cookie=p.abrir_sesion(u))
         if ruta == "/api/salir":
             p.cerrar_sesion(self._ficha())
             return self._enviar(200, {}, cookie="")
         if ruta == "/api/detectar":
+            p.limitar(f"foto:{self._quien()}", 60, 3600)
             return self._enviar(200, analizar(x.get("foto")))
+        if ruta in ("/api/recuperar", "/api/restablecer"):
+            p.limitar(f"clave:{self._quien()}", 10, 3600)
+            if ruta == "/api/recuperar":
+                p.recuperar(x.get("correo"))
+            else:
+                p.restablecer(x.get("correo"), x.get("codigo"), x.get("clave"))
+            return self._enviar(200, {})
         u = p.de_sesion(self._ficha())
         if not u:
             raise datos.Error("Entra a tu cuenta.", 401)
+        if ruta == "/api/confirmar":
+            return self._enviar(200, p.confirmar(u, x.get("codigo")))
+        if ruta == "/api/reenviar":
+            p.reenviar(u)
+            return self._enviar(200, {})
         if m := re.fullmatch(r"/api/danos/(\d+)/([a-z]+)", ruta):
             return self._enviar(200, p.accion(u, int(m.group(1)), m.group(2), x))
         if m := re.fullmatch(r"/api/planos/(\d+)", ruta):
@@ -195,10 +223,19 @@ class Manejador(BaseHTTPRequestHandler):
         self._enviar(404, {"error": "No existe."})
 
 
+def aviso():
+    """Quién responde por los datos personales (aparece en el aviso de privacidad)."""
+    return {k: os.environ.get(f"SIVIA_{k.upper()}", "") for k in ("responsable", "domicilio", "contacto")}
+
+
 def crear_servidor(carpeta, puerto=8140, url_bd=None, fotos=None):
     s = ThreadingHTTPServer((os.environ.get("SIVIA_ESCUCHA", "127.0.0.1"), puerto), Manejador)
     s.dominios = dominios()
+    publicada = bool(s.dominios) or s.server_address[0] != "127.0.0.1"
+    if publicada and not (aviso()["responsable"] and aviso()["contacto"]):
+        raise SystemExit("Para publicar SIVIA define SIVIA_RESPONSABLE y SIVIA_CONTACTO (aviso de privacidad).")
     s.plataforma = datos.Plataforma(carpeta, url_bd, fotos)
+    s.plataforma.enviar = correo.enviador(publicada)
     return s
 
 

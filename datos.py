@@ -8,6 +8,7 @@ import hmac
 import io
 import json
 import secrets
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -40,6 +41,10 @@ URGENCIAS = ("urgente", "pronto", "espera")
 EMPRESA = ("supervisor", "dueno")
 CON_CONTACTO = ("aceptado", "cotizado", "contratado", "atendido", "cerrado")
 MARCAS = ("circulo", "flecha", "punto", "lapiz")
+SUBIDAS_AL_DIA = 50          # fotos y planos por cuenta
+MINUTOS_CODIGO = 30
+ASUNTOS = {"confirmar": "Confirma tu correo en SIVIA", "recuperar": "Cambia tu contraseña de SIVIA"}
+CODIGO_MALO = "El código no es válido o ya venció. Pide uno nuevo."
 
 
 class Error(Exception):
@@ -88,7 +93,8 @@ TABLAS = """
     CREATE TABLE IF NOT EXISTS empresas(id {id}, nombre TEXT, estado TEXT, municipios TEXT,
       telefono TEXT, verificada INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS usuarios(id {id}, correo TEXT UNIQUE, sal TEXT, hash TEXT,
-      nombre TEXT, rol TEXT, empresa_id INTEGER, activo INTEGER DEFAULT 1);
+      nombre TEXT, rol TEXT, empresa_id INTEGER, activo INTEGER DEFAULT 1, correo_ok INTEGER DEFAULT 1,
+  acepto_aviso TEXT);
     CREATE TABLE IF NOT EXISTS sesiones(token TEXT PRIMARY KEY, usuario_id INTEGER, vence DOUBLE PRECISION);
     CREATE TABLE IF NOT EXISTS obras(id {id}, empresa_id INTEGER, nombre TEXT, municipio TEXT);
     CREATE TABLE IF NOT EXISTS danos(id {id}, creado TEXT, autor_id INTEGER,
@@ -101,6 +107,9 @@ TABLAS = """
       nombre TEXT, archivo TEXT, marcas TEXT DEFAULT '[]');
     CREATE TABLE IF NOT EXISTS bitacora(id {id}, fecha TEXT, empresa_id INTEGER,
       usuario TEXT, accion TEXT);
+CREATE TABLE IF NOT EXISTS codigos(usuario_id INTEGER, uso TEXT, hash TEXT, vence DOUBLE PRECISION,
+  intentos INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS limites(clave TEXT, momento DOUBLE PRECISION);
 """
 
 
@@ -113,9 +122,17 @@ class Plataforma:
             Path(carpeta).mkdir(parents=True, exist_ok=True)
             self.bd = bd.SQLite(Path(carpeta) / "sivia.db")
         self.fallos = {}
+        self.candado = threading.Lock()
+        self.enviar = lambda para, asunto, texto: None   # el servidor pone aquí el envío de correo
         for sentencia in TABLAS.split(";"):
             if sentencia.strip():
                 self._q(sentencia.strip().replace("{id}", self.bd.identidad))
+        # bases creadas antes: se agregan las columnas; sus cuentas quedan como confirmadas
+        for columna in ("correo_ok INTEGER DEFAULT 1", "acepto_aviso TEXT"):
+            try:
+                self._q(f"SELECT {columna.split()[0]} FROM usuarios LIMIT 1")
+            except Exception:
+                self._q(f"ALTER TABLE usuarios ADD COLUMN {columna}")
 
     def borrar_esquema_de_pruebas(self):
         self.bd.borrar_esquema()
@@ -146,34 +163,115 @@ class Plataforma:
             raise Error("Entra a tu cuenta.", 401)
         if roles and u["rol"] not in roles:
             raise Error("Tu cuenta no puede hacer eso.", 403)
+        if not u.get("correo_ok"):
+            raise Error("Confirma tu correo para continuar.", 403)
+
+    def limitar(self, clave, maximo, segundos):
+        """Como mucho `maximo` veces cada `segundos`. Vive en la base: reiniciar no lo borra."""
+        with self.candado:
+            ahora = time.time()
+            self._q("DELETE FROM limites WHERE clave=? AND momento<?", clave, ahora - segundos)
+            if self._uno("SELECT COUNT(*) AS n FROM limites WHERE clave=?", clave)["n"] >= maximo:
+                raise Error("Llegaste al límite. Intenta más tarde.", 429)
+            self._q("INSERT INTO limites VALUES(?,?)", clave, ahora)
 
     # ---------- cuentas ----------
     def usuario(self, uid):
-        u = self._uno("SELECT id,correo,nombre,rol,empresa_id,activo FROM usuarios WHERE id=?", uid)
+        u = self._uno("SELECT id,correo,nombre,rol,empresa_id,activo,correo_ok FROM usuarios WHERE id=?", uid)
         if u and u["empresa_id"]:
             u["empresa"] = self._uno("SELECT * FROM empresas WHERE id=?", u["empresa_id"])
         return u
 
+    @staticmethod
+    def _valida_clave(clave):
+        if len(str(clave or "")) < 10 or len(str(clave)) > 200:
+            raise Error("La contraseña debe tener al menos 10 caracteres.")
+        return str(clave)
+
     def _valida_cuenta(self, nombre, correo, clave):
         nombre, correo = _texto(nombre, "tu nombre", 80), _texto(correo, "el correo", 120).lower()
-        if "@" not in correo or " " in correo:
+        if "@" not in correo or any(c.isspace() or c in ",;<>" for c in correo):
             raise Error("Revisa el correo.")
-        if len(str(clave or "")) < 10 or len(clave) > 200:
-            raise Error("La contraseña debe tener al menos 10 caracteres.")
+        self._valida_clave(clave)
         if self._uno("SELECT 1 FROM usuarios WHERE correo=?", correo):
             raise Error("Ya hay una cuenta con ese correo.")
         return nombre, correo
 
-    def _crear_usuario(self, nombre, correo, clave, rol, empresa_id=None):
+    def _crear_usuario(self, nombre, correo, clave, rol, empresa_id=None, confirmado=False):
         sal = secrets.token_bytes(16)
-        return self.usuario(self._nuevo("usuarios", correo=correo, sal=sal.hex(), hash=_hash(clave, sal),
-                                        nombre=nombre, rol=rol, empresa_id=empresa_id))
+        ahora = datetime.now().isoformat(timespec="minutes")
+        u = self.usuario(self._nuevo("usuarios", correo=correo, sal=sal.hex(), hash=_hash(str(clave), sal),
+                                     nombre=nombre, rol=rol, empresa_id=empresa_id, correo_ok=int(confirmado),
+                                     acepto_aviso=None if confirmado else ahora))
+        if not confirmado:
+            self._manda_codigo(u, "confirmar")
+        return u
 
-    def registrar(self, nombre, correo, clave):
+    @staticmethod
+    def _exige_aviso(acepta):
+        if acepta is not True:
+            raise Error("Para crear la cuenta acepta el aviso de privacidad.")
+
+    def registrar(self, nombre, correo, clave, acepta_aviso=False):
+        self._exige_aviso(acepta_aviso)
         nombre, correo = self._valida_cuenta(nombre, correo, clave)
         return self._crear_usuario(nombre, correo, clave, "particular")
 
-    def alta_constructora(self, empresa, estado, municipios, telefono, nombre, correo, clave):
+    # ---------- códigos por correo ----------
+    def _manda_codigo(self, u, uso):
+        self.limitar(f"codigo:{uso}:{u['id']}", 3, 3600)
+        codigo = f"{secrets.randbelow(10**6):06d}"
+        self._q("DELETE FROM codigos WHERE usuario_id=? AND uso=?", u["id"], uso)
+        self._nuevo("codigos", usuario_id=u["id"], uso=uso, hash=_token(f"{u['id']}:{codigo}"),
+                    vence=time.time() + MINUTOS_CODIGO * 60)
+        self.enviar(u["correo"], ASUNTOS[uso], f"Tu código es {codigo}. Vence en {MINUTOS_CODIGO} minutos.\n"
+                    "Si no lo pediste, ignora este mensaje.")
+
+    def _usa_codigo(self, uid, uso, codigo):
+        # el intento se cuenta en la misma orden que lee: cinco y el código deja de servir
+        f = self._uno("UPDATE codigos SET intentos=intentos+1 WHERE usuario_id=? AND uso=? AND intentos<5 "
+                      "AND vence>? RETURNING hash", uid, uso, time.time())
+        if not f or not hmac.compare_digest(f["hash"], _token(f"{uid}:{str(codigo).strip()}")):
+            raise Error(CODIGO_MALO)
+        self._q("DELETE FROM codigos WHERE usuario_id=? AND uso=?", uid, uso)
+
+    def confirmar(self, u, codigo):
+        if not u:
+            raise Error("Entra a tu cuenta.", 401)
+        self._usa_codigo(u["id"], "confirmar", codigo)
+        self._cambia("usuarios", u["id"], correo_ok=1)
+        return self.usuario(u["id"])
+
+    def reenviar(self, u):
+        if not u:
+            raise Error("Entra a tu cuenta.", 401)
+        if not u["correo_ok"]:
+            self._manda_codigo(u, "confirmar")
+
+    def recuperar(self, correo):
+        """No dice si la cuenta existe: siempre responde igual."""
+        u = self._uno("SELECT id,correo,activo FROM usuarios WHERE correo=?", str(correo or "").strip().lower())
+        if u and u["activo"]:
+            try:
+                self._manda_codigo(u, "recuperar")
+            except Error as e:
+                if e.codigo != 429:
+                    raise
+
+    def restablecer(self, correo, codigo, clave):
+        clave = self._valida_clave(clave)
+        correo = str(correo or "").strip().lower()
+        u = self._uno("SELECT id,activo FROM usuarios WHERE correo=?", correo)
+        if not (u and u["activo"]):
+            raise Error(CODIGO_MALO)
+        self._usa_codigo(u["id"], "recuperar", codigo)
+        sal = secrets.token_bytes(16)
+        self._cambia("usuarios", u["id"], sal=sal.hex(), hash=_hash(clave, sal), correo_ok=1)
+        self._q("DELETE FROM sesiones WHERE usuario_id=?", u["id"])
+        self.fallos.pop(correo, None)
+
+    def alta_constructora(self, empresa, estado, municipios, telefono, nombre, correo, clave, acepta_aviso=False):
+        self._exige_aviso(acepta_aviso)
         empresa = _texto(empresa, "el nombre de la empresa")
         if estado not in ESTADOS:
             raise Error("Elige un estado.")
@@ -302,6 +400,7 @@ class Plataforma:
             raise Error("Elige un estado.")
         municipio = obra["municipio"] if obra else _texto(x.get("municipio"), "el municipio", 80)
         donde = _texto(x.get("donde"), "dónde está", 200)
+        self.limitar(f"subida:{u['id']}", SUBIDAS_AL_DIA, 86400)
         rid = self._nuevo("danos", creado=datetime.now().isoformat(timespec="minutes"), autor_id=u["id"],
                           empresa_id=u["empresa_id"], obra_id=obra and obra["id"], dano=tipo, donde=donde,
                           estado=estado, municipio=municipio, urgencia=DANOS[tipo][0],
@@ -448,7 +547,7 @@ class Plataforma:
     def agregar_personal(self, u, nombre, correo, clave):
         self._sesion_requerida(u, "dueno")
         nombre, correo = self._valida_cuenta(nombre, correo, clave)
-        nuevo = self._crear_usuario(nombre, correo, clave, "supervisor", u["empresa_id"])
+        nuevo = self._crear_usuario(nombre, correo, clave, "supervisor", u["empresa_id"], confirmado=True)
         self._anota(u["empresa_id"], u, f"dio de alta a {nombre}")
         return nuevo
 
@@ -487,6 +586,7 @@ class Plataforma:
 
     def guardar_plano(self, u, x):
         self._sesion_requerida(u)
+        self.limitar(f"subida:{u['id']}", SUBIDAS_AL_DIA, 86400)
         rid = self._nuevo("planos", autor_id=u["id"], empresa_id=u["empresa_id"],
                           nombre=_texto(x.get("nombre"), "el nombre del plano"), archivo=self._imagen(x.get("imagen")))
         self._anota(u["empresa_id"], u, f"subió plano {rid}")

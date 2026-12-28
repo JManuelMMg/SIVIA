@@ -2,7 +2,9 @@
 import base64
 import io
 import json
+import sqlite3
 import os
+import re
 import secrets
 import threading
 import urllib.error
@@ -13,6 +15,7 @@ from PIL import Image
 
 import almacen
 import app
+import correo
 import datos
 from datos import Error
 
@@ -33,23 +36,40 @@ BD = os.environ.get("SIVIA_PRUEBAS_BD")   # opcional: repite las pruebas contra 
 @pytest.fixture
 def p(tmp_path):
     if not BD:
-        yield datos.Plataforma(tmp_path)
+        yield con_buzon(datos.Plataforma(tmp_path))
         return
     esquema = f"sivia_pruebas_{secrets.token_hex(4)}"
     plataforma = datos.Plataforma(tmp_path, BD, esquema=esquema)
     try:
-        yield plataforma
+        yield con_buzon(plataforma)
     finally:
         plataforma.borrar_esquema_de_pruebas()
 
 
+def con_buzon(p):
+    p.buzon = []
+    p.enviar = lambda para, asunto, texto: p.buzon.append((para, texto))
+    return p
+
+
+def codigo(buzon):
+    return re.search(r"\b\d{6}\b", buzon[-1][1]).group()
+
+
+def persona(p, nombre="Ana", correo="ana@ejemplo.test"):
+    """Cuenta personal ya confirmada."""
+    u = p.registrar(nombre, correo, CLAVE, acepta_aviso=True)
+    return p.confirmar(u, codigo(p.buzon))
+
+
 @pytest.fixture
 def ana(p):
-    return p.registrar("Ana", "ana@ejemplo.test", CLAVE)
+    return persona(p)
 
 
 def constructora(p, n=1, verificar=True, municipios="Zapopan, Tonalá"):
-    u = p.alta_constructora(f"Obras {n}", "Jalisco", municipios, "3300000000", f"Dueño {n}", f"dueno{n}@ejemplo.test", CLAVE)
+    u = p.alta_constructora(f"Obras {n}", "Jalisco", municipios, "3300000000", f"Dueño {n}", f"dueno{n}@ejemplo.test", CLAVE, acepta_aviso=True)
+    p.confirmar(u, codigo(p.buzon))
     if verificar:
         p.verificar(u["empresa_id"])
     return p.usuario(u["id"])
@@ -94,9 +114,9 @@ def test_la_sesion_identifica_y_salir_la_borra(p, ana):
 
 def test_no_acepta_claves_cortas_ni_correos_repetidos(p, ana):
     with pytest.raises(Error):
-        p.registrar("B", "b@ejemplo.test", "corta")
+        p.registrar("B", "b@ejemplo.test", "corta", acepta_aviso=True)
     with pytest.raises(Error):
-        p.registrar("B", "Ana@Ejemplo.test", CLAVE)
+        p.registrar("B", "Ana@Ejemplo.test", CLAVE, acepta_aviso=True)
 
 
 def test_la_respuesta_nunca_lleva_la_clave(p, ana):
@@ -106,7 +126,7 @@ def test_la_respuesta_nunca_lleva_la_clave(p, ana):
 # --- particular ---
 def test_particular_solo_ve_lo_suyo(p, ana):
     d = dano(p, ana)
-    beto = p.registrar("Beto", "beto@ejemplo.test", CLAVE)
+    beto = persona(p, "Beto", "beto@ejemplo.test")
     assert [x["id"] for x in p.lista_danos(ana)] == [d["id"]] and p.lista_danos(beto) == []
     with pytest.raises(Error) as e:
         p.accion(beto, d["id"], "medida", {"mm": 2})
@@ -222,7 +242,7 @@ def test_el_plano_solo_se_comparte_si_se_adjunta(p, ana):
 
 def test_no_se_adjunta_un_plano_ajeno(p, ana):
     d0 = constructora(p)
-    beto = p.registrar("Beto", "beto@ejemplo.test", CLAVE)
+    beto = persona(p, "Beto", "beto@ejemplo.test")
     ajeno = p.guardar_plano(beto, {"nombre": "x", "imagen": foto()})
     with pytest.raises(Error):
         pedir(p, ana, dano(p, ana), d0, plano_id=ajeno["id"])
@@ -289,7 +309,7 @@ def test_bitacora_es_del_dueno_y_de_su_empresa(p):
 # --- calle ---
 def test_yo_tambien_lo_vi_cuenta_una_vez_y_no_revela_datos(p, ana):
     dano(p, ana, "Bache")
-    beto = p.registrar("Beto", "beto@ejemplo.test", CLAVE)
+    beto = persona(p, "Beto", "beto@ejemplo.test")
     assert p.repetidos(beto, "Bache", "Jalisco", "zapopan") == 1
     assert p.sumar_testigo(beto, "Bache", "Jalisco", "Zapopan") == 2
     assert p.sumar_testigo(beto, "Bache", "Jalisco", "Zapopan") == 2
@@ -303,9 +323,22 @@ def test_recorrido_de_calle(p, ana):
 
 
 # --- servidor ---
+BUZON_WEB = []
+
+
+def alta_web(url, correo="a@ejemplo.test"):
+    return http(f"{url}/api/registro", {"nombre": "Ana", "correo": correo, "clave": CLAVE, "acepta_aviso": True})
+
+
+def cuenta_web(url):
+    cookie = alta_web(url)[2]["Set-Cookie"].split(";")[0]
+    assert http(f"{url}/api/confirmar", {"codigo": codigo(BUZON_WEB)}, cookie)[0] == 200
+    return cookie
 @pytest.fixture
 def url(tmp_path):
     s = app.crear_servidor(tmp_path, puerto=0)
+    BUZON_WEB.clear()
+    s.plataforma.enviar = lambda para, asunto, texto: BUZON_WEB.append((para, texto))
     threading.Thread(target=s.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{s.server_address[1]}"
     s.shutdown()
@@ -323,10 +356,12 @@ def http(url, cuerpo=None, cookie="", tipo="application/json"):
 
 
 def test_http_registro_cookie_segura_y_fotos_privadas(url):
-    c, _, h = http(f"{url}/api/registro", {"nombre": "Ana", "correo": "a@ejemplo.test", "clave": CLAVE})
+    c, _, h = alta_web(url)
     galleta = h["Set-Cookie"]
     assert c == 200 and "HttpOnly" in galleta and "SameSite=Strict" in galleta
     cookie = galleta.split(";")[0]
+    assert http(f"{url}/api/danos", cookie=cookie)[0] == 403
+    assert http(f"{url}/api/confirmar", {"codigo": codigo(BUZON_WEB)}, cookie)[0] == 200
     c, cuerpo, _ = http(f"{url}/api/danos", {"dano": "Grieta", "donde": "sala", "estado": "Jalisco",
                                             "municipio": "Zapopan", "foto": foto()}, cookie)
     nombre = json.loads(cuerpo)["foto"]
@@ -357,8 +392,7 @@ def test_http_visitante_puede_analizar_una_foto(url):
 
 
 def test_http_datos_con_tipos_raros_responden_400(url):
-    _, _, h = http(f"{url}/api/registro", {"nombre": "Ana", "correo": "a@ejemplo.test", "clave": CLAVE})
-    cookie = h["Set-Cookie"].split(";")[0]
+    cookie = cuenta_web(url)
     _, cuerpo, _ = http(f"{url}/api/danos", {"dano": "Grieta", "donde": "sala", "estado": "Jalisco",
                                             "municipio": "Zapopan", "foto": foto()}, cookie)
     rid = json.loads(cuerpo)["id"]
@@ -386,7 +420,7 @@ class S3Falso:
 def test_las_fotos_van_y_vuelven_del_bucket_sin_tocar_el_disco(tmp_path):
     s3 = S3Falso()
     p = datos.Plataforma(tmp_path, almacen=almacen.S3(s3, "img", "sivia/"))
-    ana = p.registrar("Ana", "ana@ejemplo.test", CLAVE)
+    ana = persona(con_buzon(p))
     d = dano(p, ana)
     assert list(s3.objetos) == [("img", f"sivia/{d['foto']}")]
     assert p.leer_archivo(d["foto"])[:2] == b"\xff\xd8"
@@ -394,7 +428,10 @@ def test_las_fotos_van_y_vuelven_del_bucket_sin_tocar_el_disco(tmp_path):
 
 
 def test_publicada_la_cookie_es_segura_y_solo_acepta_su_dominio(tmp_path, monkeypatch):
-    monkeypatch.setenv("SIVIA_DOMINIOS", "sivia.ejemplo.test")
+    for k, v in {"SIVIA_DOMINIOS": "sivia.ejemplo.test", "SIVIA_RESPONSABLE": "Ejemplo",
+                 "SIVIA_CONTACTO": "datos@ejemplo.test", "SMTP_HOST": "smtp.ejemplo.test"}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(correo, "mandar", lambda *a: None)
     s = app.crear_servidor(tmp_path, puerto=0)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     try:
@@ -402,7 +439,7 @@ def test_publicada_la_cookie_es_segura_y_solo_acepta_su_dominio(tmp_path, monkey
 
         def pide(host):
             req = urllib.request.Request(f"{base}/api/registro", data=json.dumps(
-                {"nombre": "Ana", "correo": f"{len(host)}@ejemplo.test", "clave": CLAVE}).encode(),
+                {"nombre": "Ana", "correo": f"{len(host)}@ejemplo.test", "clave": CLAVE, "acepta_aviso": True}).encode(),
                 headers={"Content-Type": "application/json", "Host": host})
             try:
                 with urllib.request.urlopen(req) as r:
@@ -416,3 +453,135 @@ def test_publicada_la_cookie_es_segura_y_solo_acepta_su_dominio(tmp_path, monkey
     finally:
         s.shutdown()
         s.server_close()
+
+
+# --- correo, contraseña, límites y aviso ---
+def test_sin_confirmar_el_correo_no_se_usa_la_cuenta(p):
+    u = p.registrar("Ana", "ana@ejemplo.test", CLAVE, acepta_aviso=True)
+    assert p.buzon[-1][0] == "ana@ejemplo.test"
+    with pytest.raises(Error) as e:
+        dano(p, u)
+    assert e.value.codigo == 403
+    with pytest.raises(Error):
+        p.confirmar(u, "000000" if codigo(p.buzon) != "000000" else "111111")
+    assert dano(p, p.confirmar(u, codigo(p.buzon)))["paso"] == "guardado"
+
+
+def test_cinco_codigos_malos_anulan_el_bueno(p):
+    u = p.registrar("Ana", "ana@ejemplo.test", CLAVE, acepta_aviso=True)
+    bueno = codigo(p.buzon)
+    for _ in range(5):
+        with pytest.raises(Error):
+            p.confirmar(u, "xxxxxx")
+    with pytest.raises(Error):
+        p.confirmar(u, bueno)
+    p.reenviar(u)
+    assert p.confirmar(u, codigo(p.buzon))["correo_ok"]
+
+
+def test_recuperar_cambia_la_clave_cierra_sesiones_y_el_codigo_sirve_una_vez(p, ana):
+    vieja = p.abrir_sesion(ana)
+    p.recuperar("ANA@ejemplo.test")
+    c = codigo(p.buzon)
+    p.restablecer("ana@ejemplo.test", c, "otra-clave-nueva")
+    assert p.de_sesion(vieja) is None
+    assert p.entrar("ana@ejemplo.test", "otra-clave-nueva")["id"] == ana["id"]
+    with pytest.raises(Error):
+        p.entrar("ana@ejemplo.test", CLAVE)
+    with pytest.raises(Error):
+        p.restablecer("ana@ejemplo.test", c, "tercera-clave-larga")
+
+
+def test_recuperar_no_revela_si_el_correo_existe(p, ana):
+    antes = len(p.buzon)
+    assert p.recuperar("nadie@ejemplo.test") is None and len(p.buzon) == antes
+    with pytest.raises(Error) as e:
+        p.restablecer("nadie@ejemplo.test", "123456", "otra-clave-nueva")
+    with pytest.raises(Error) as f:
+        p.restablecer("ana@ejemplo.test", "123456", "otra-clave-nueva")
+    assert str(e.value) == str(f.value)
+
+
+def test_el_codigo_vence(p, ana, monkeypatch):
+    p.recuperar("ana@ejemplo.test")
+    ahora = datos.time.time()
+    monkeypatch.setattr(datos.time, "time", lambda: ahora + 31 * 60)
+    with pytest.raises(Error):
+        p.restablecer("ana@ejemplo.test", codigo(p.buzon), "otra-clave-nueva")
+
+
+def test_no_hay_cuenta_sin_aceptar_el_aviso(p):
+    with pytest.raises(Error):
+        p.registrar("Ana", "ana@ejemplo.test", CLAVE)
+    with pytest.raises(Error):
+        p.alta_constructora("Obras", "Jalisco", "Zapopan", "3300000000", "D", "d@ejemplo.test", CLAVE)
+    assert not p._q("SELECT * FROM usuarios") and not p._q("SELECT * FROM empresas")
+
+
+def test_limite_por_ventana_de_tiempo(p, monkeypatch):
+    for _ in range(3):
+        p.limitar("x", 3, 60)
+    with pytest.raises(Error) as e:
+        p.limitar("x", 3, 60)
+    assert e.value.codigo == 429
+    ahora = datos.time.time()
+    monkeypatch.setattr(datos.time, "time", lambda: ahora + 61)
+    p.limitar("x", 3, 60)
+
+
+def test_cada_cuenta_tiene_tope_de_fotos_al_dia(p, ana, monkeypatch):
+    monkeypatch.setattr(datos, "SUBIDAS_AL_DIA", 2)
+    dano(p, ana)
+    dano(p, ana)
+    with pytest.raises(Error) as e:
+        dano(p, ana)
+    assert e.value.codigo == 429
+
+
+def test_una_base_anterior_se_actualiza_y_sus_cuentas_siguen_sirviendo(tmp_path):
+    with sqlite3.connect(tmp_path / "sivia.db") as c:
+        c.execute("CREATE TABLE usuarios(id INTEGER PRIMARY KEY, correo TEXT UNIQUE, sal TEXT, hash TEXT, "
+                  "nombre TEXT, rol TEXT, empresa_id INTEGER, activo INTEGER DEFAULT 1)")
+        c.execute("INSERT INTO usuarios VALUES(1,'v@ejemplo.test','00','x','V','particular',NULL,1)")
+    c.close()
+    assert datos.Plataforma(tmp_path).usuario(1)["correo_ok"] == 1
+
+
+def test_http_tope_de_cuentas_nuevas_por_persona(url):
+    codigos = [alta_web(url, f"{i}@ejemplo.test")[0] for i in range(6)]
+    assert codigos == [200] * 5 + [429]
+
+
+def test_publicada_exige_servidor_de_correo(monkeypatch):
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    with pytest.raises(SystemExit):
+        correo.enviador(publicada=True)
+
+
+def test_el_correo_se_envia_cifrado(monkeypatch):
+    hechos = []
+
+    class SMTPFalso:
+        def __init__(self, *a, **k):
+            hechos.append(("abre", a))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def starttls(self, context):
+            hechos.append(("tls", context is not None))
+
+        def login(self, u, c):
+            hechos.append(("entra", u))
+
+        def send_message(self, m):
+            hechos.append(("manda", m["To"]))
+
+    monkeypatch.setattr(correo.smtplib, "SMTP", SMTPFalso)
+    for k, v in {"SMTP_HOST": "smtp.ejemplo.test", "SMTP_USER": "a@ejemplo.test", "SMTP_PASSWORD": "x"}.items():
+        monkeypatch.setenv(k, v)
+    correo.mandar("z@ejemplo.test", "Asunto", "Texto")
+    assert [h[0] for h in hechos] == ["abre", "tls", "entra", "manda"]

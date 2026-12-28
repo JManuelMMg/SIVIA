@@ -3,7 +3,7 @@ import { montar } from "/escena.js";
 
 const $ = s => document.querySelector(s);
 const vista = $("#vista"), dialogo = $("#dialogo");
-let yo = null, ESTADOS = [], DANOS = {}, camara = null, inicioCat = "edif";
+let yo = null, ESTADOS = [], DANOS = {}, AVISO = {}, camara = null, inicioCat = "edif";
 
 function h(etiqueta, props = {}, ...hijos) {
   const e = document.createElement(etiqueta);
@@ -102,21 +102,70 @@ function cuentaNueva() {
   const clave = () => campo("Contraseña (mínimo 10 caracteres)", entrada("clave", { type: "password", autocomplete: "new-password", required: "" }));
   return [campo("Tu nombre", entrada("nombre", { required: "", autocomplete: "name" })), campo("Correo", entrada("correo", { type: "email", required: "", autocomplete: "email" })), clave()];
 }
+const conAviso = d => ({ ...d, acepta_aviso: d.acepta_aviso === "on" });
+const casillaAviso = () => h("label", {}, entrada("acepta_aviso", { type: "checkbox", required: "" }), "He leído y acepto el ", h("a", { href: "#privacidad", target: "_blank" }, "aviso de privacidad"), ".");
 
 function acceso() {
   pon(vista, h("img", { class: "logo", src: "/logo.png", alt: "SIVIA, Sistema Inteligente de Vigilancia de Infraestructura y Anomalías" }), h("div", { class: "rej" },
     h("section", { class: "caja" }, h("h2", {}, "Entrar"),
-      formulario([campo("Correo", entrada("correo", { type: "email", required: "", autocomplete: "username" })), campo("Contraseña", entrada("clave", { type: "password", required: "", autocomplete: "current-password" }))], "Entrar", d => entrar(d, "/api/entrar"))),
+      formulario([campo("Correo", entrada("correo", { type: "email", required: "", autocomplete: "username" })), campo("Contraseña", entrada("clave", { type: "password", required: "", autocomplete: "current-password" }))], "Entrar", d => entrar(d, "/api/entrar")), h("p", {}, h("a", { href: "#recuperar" }, "Olvidé mi contraseña"))),
     h("section", { class: "caja" }, h("h2", {}, "Crear cuenta personal"), h("p", { class: "gris" }, "Para guardar tus daños y pedir ayuda."),
-      formulario(cuentaNueva(), "Crear cuenta", d => entrar(d, "/api/registro")))));
+      formulario([...cuentaNueva(), casillaAviso()], "Crear cuenta", d => entrar(conAviso(d), "/api/registro")))));
 }
 
 function constructora() {
   pon(vista, h("section", { class: "caja estrecha" }, h("h2", {}, "Registra tu constructora"),
     h("p", { class: "gris" }, "Revisamos tu constancia fiscal y tu teléfono antes de mostrarte a los clientes."),
     formulario([campo("Nombre de la empresa", entrada("empresa", { required: "" })), campo("Estado", lista("estado", ESTADOS.map(e => [e, e]))),
-      campo("Municipios donde trabajas (separados por comas)", entrada("municipios", { required: "" })), campo("Teléfono de la empresa", entrada("telefono", { type: "tel", required: "" })), ...cuentaNueva()],
-      "Registrar", d => entrar(d, "/api/alta-constructora"))));
+      campo("Municipios donde trabajas (separados por comas)", entrada("municipios", { required: "" })), campo("Teléfono de la empresa", entrada("telefono", { type: "tel", required: "" })), ...cuentaNueva(), casillaAviso()],
+      "Registrar", d => entrar(conAviso(d), "/api/alta-constructora"))));
+}
+
+function confirmar() {
+  pon(vista, h("section", { class: "caja estrecha" }, h("h2", {}, "Confirma tu correo"),
+    h("p", { class: "gris" }, `Enviamos un código de 6 números a ${yo.correo}. Vence en 30 minutos.`),
+    formulario([campo("Código", entrada("codigo", { required: "", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6" }))], "Confirmar", async d => {
+      yo = await api("/api/confirmar", d);
+      avisar("Correo confirmado.");
+      location.hash = yo.rol === "particular" ? "reportar" : yo.rol === "dueno" ? "resumen" : "solicitudes";
+      pintar();
+    }),
+    h("p", {}, boton("Enviar otro código", async () => {
+      try { await api("/api/reenviar", {}); avisar("Código enviado. Revisa tu correo."); } catch (e) { avisar(e.message); }
+    }))));
+}
+
+function recuperar() {
+  const correo = entrada("correo", { type: "email", required: "", autocomplete: "username" });
+  pon(vista, h("div", { class: "rej" },
+    h("section", { class: "caja" }, h("h2", {}, "1. Pide un código"),
+      formulario([campo("Correo de tu cuenta", correo)], "Enviar código", async d => {
+        await api("/api/recuperar", d);
+        avisar("Si hay una cuenta con ese correo, te llegará un código.");
+      })),
+    h("section", { class: "caja" }, h("h2", {}, "2. Elige otra contraseña"),
+      formulario([campo("Código que te llegó", entrada("codigo", { required: "", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6" })),
+        campo("Contraseña nueva (mínimo 10 caracteres)", entrada("clave", { type: "password", required: "", autocomplete: "new-password" }))], "Cambiar contraseña", async d => {
+        await api("/api/restablecer", { ...d, correo: correo.value });
+        avisar("Contraseña cambiada. Ya puedes entrar.");
+        location.hash = "acceso";
+      }))));
+}
+
+function privacidad() {
+  const falta = "[por completar antes de publicar]";
+  const punto = (titulo, ...textos) => [h("h3", {}, titulo), ...textos.map(t => h("p", {}, t))];
+  pon(vista, h("article", { class: "caja" }, h("h2", {}, "Aviso de privacidad"),
+    punto("Responsable", `${AVISO.responsable || falta}, con domicilio en ${AVISO.domicilio || falta}, es responsable de tus datos personales conforme a la Ley Federal de Protección de Datos Personales en Posesión de los Particulares.`),
+    punto("Qué datos tratamos", "Nombre, correo, contraseña (guardada cifrada), teléfono cuando pides una revisión, las fotos y planos que subes, la ubicación que escribes (estado, municipio y referencia) y las medidas, notas y cotizaciones de cada registro.",
+      "No pedimos datos sensibles. Al tomar fotos evita que salgan personas, placas o documentos. A las fotos les quitamos los metadatos, incluida la posición GPS."),
+    punto("Para qué", "Para crear y proteger tu cuenta, guardar y dar seguimiento a tus registros, y ponerte en contacto con la constructora que tú elijas. No usamos tus datos para publicidad."),
+    punto("Con quién se comparten", "La constructora que elijas ve la foto, el municipio y el plano que adjuntes; tu teléfono y dirección, solo cuando acepta tu solicitud. Si alguien más reporta el mismo daño de calle, solo se muestra cuántas personas lo vieron.",
+      "Usamos proveedores de base de datos, almacenamiento y correo que tratan los datos por nuestra cuenta, con servidores fuera de México. No vendemos tus datos."),
+    punto("Tus derechos (ARCO)", `Puedes pedir acceso, rectificación, cancelación u oposición, o retirar tu consentimiento, escribiendo a ${AVISO.contacto || falta}. Indica tu nombre, el correo de tu cuenta y lo que pides.`),
+    punto("Cuánto tiempo", "Conservamos tus datos mientras tu cuenta exista. Al cancelarla se borran, salvo lo que una ley obligue a guardar."),
+    punto("Cookies", "Solo usamos una cookie para mantener tu sesión, y tu navegador recuerda el último estado y municipio que escribiste."),
+    punto("Cambios", "Si este aviso cambia, lo publicaremos en esta página.")));
 }
 
 // ---------- reportar (cámara) ----------
@@ -468,7 +517,7 @@ async function planos(elegido) {
 // ---------- navegación ----------
 const solicitudes = () => registros("Solicitudes", d => !d.obra_id, "No tienes solicitudes.");
 const mias = () => registros("Mis revisiones", () => true, "Todavía no guardas ningún daño.");
-const PANTALLAS = { inicio, acceso, constructora, reportar, mias, planos, solicitudes, obras, resumen, equipo, empresa: datosEmpresa };
+const PANTALLAS = { inicio, acceso, recuperar, privacidad, constructora, reportar, mias, planos, solicitudes, obras, resumen, equipo, empresa: datosEmpresa };
 const MENUS = {
   visitante: [["inicio", "Inicio"], ["reportar", "Cámara"], ["constructora", "Soy constructora"]],
   particular: [["reportar", "Reportar"], ["mias", "Mis revisiones"], ["planos", "Mis planos"]],
@@ -481,17 +530,17 @@ async function pintar() {
   if (dialogo.open) dialogo.close();
   const menu = MENUS[yo?.rol || "visitante"];
   let ruta = location.hash.slice(1);
-  const permitidas = [...menu.map(m => m[0]), ...(yo ? [] : ["acceso"])];
+  const permitidas = [...menu.map(m => m[0]), "privacidad", ...(yo ? [] : ["acceso", "recuperar"])];
   if (!permitidas.includes(ruta)) ruta = menu[0][0];
   $("#menu").replaceChildren(...menu.map(([r, t]) => h("a", { href: `#${r}`, class: r === ruta ? "on" : "" }, t)));
   $("#cuenta").replaceChildren(yo
     ? h("div", { class: "fila" }, h("span", { class: "gris" }, yo.nombre), boton("Salir", async () => { await api("/api/salir", {}); yo = null; location.hash = "inicio"; pintar(); }))
     : h("a", { class: "boton principal", href: "#acceso" }, "Entrar"));
-  try { await PANTALLAS[ruta](); }
+  try { await (yo && !yo.correo_ok && ruta !== "privacidad" ? confirmar : PANTALLAS[ruta])(); }
   catch (e) { pon(vista, h("p", { class: "caja error" }, e.message)); }
 }
 
 addEventListener("hashchange", pintar);
 const primero = await api("/api/yo");
-({ usuario: yo, estados: ESTADOS, danos: DANOS } = primero);
+({ usuario: yo, estados: ESTADOS, danos: DANOS, aviso: AVISO } = primero);
 pintar();

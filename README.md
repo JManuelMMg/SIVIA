@@ -38,8 +38,16 @@ Necesita un proxy con HTTPS delante (Render, por ejemplo) y estas variables, ade
 
 Orden de arranque: `python app.py` (toma el puerto de `PORT`).
 
-Antes de abrirla al público falta: recuperación de contraseña, confirmación de correo, límite de registros por
-persona y aviso de privacidad.
+Además hacen falta el correo (`SMTP_*`) y los datos del aviso de privacidad (`SIVIA_RESPONSABLE`, `SIVIA_CONTACTO`):
+sin ellos no arranca publicada. Antes de abrirla, que alguien con conocimiento legal revise el aviso, y comprueba que
+el límite por persona vea la dirección real del visitante (`SIVIA_PROXIES`, saltos de proxy; por defecto 1).
+
+## Cuentas y límites
+
+- El correo se confirma con un código de 6 números (30 minutos, 5 intentos); con el mismo medio se recupera la
+  contraseña, y al cambiarla se cierran las sesiones abiertas.
+- Por dirección: 5 cuentas nuevas al día, 60 fotos analizadas y 10 intentos de recuperación por hora.
+- Por cuenta: 50 fotos o planos al día y 3 códigos por hora.
 
 ## Límites
 

@@ -25,6 +25,8 @@ label{display:block;font-weight:600;margin:0 0 10px}
 input,select,textarea{display:block;width:100%;min-width:0;background:var(--blanco);border:1px solid #c5ccd5;border-radius:8px;padding:9px;font-weight:400;margin-top:3px}
 input[type=radio],input[type=checkbox]{width:auto;display:inline;margin:0 8px 0 0}
 .gris{color:var(--gris)}
+a{color:var(--azul)}
+article{max-width:760px;margin-inline:auto}
 .error{color:var(--u);font-weight:600;min-height:1.4em}
 .fila{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.entre{justify-content:space-between}
 .rej{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start}

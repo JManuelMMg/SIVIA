@@ -34,9 +34,11 @@ p = datos.Plataforma(a.datos)
 if p._uno("SELECT 1 FROM usuarios LIMIT 1"):
     raise SystemExit("Ya hay cuentas en esa carpeta; no toco nada.")
 
-ana = p.registrar("Ana (ejemplo)", CUENTAS["Particular"], CLAVE)
+ana = p.registrar("Ana (ejemplo)", CUENTAS["Particular"], CLAVE, acepta_aviso=True)
 dario = p.alta_constructora("Constructora Ladera (ejemplo)", "Jalisco", "Zapopan, Guadalajara", "3300000000",
-                            "Darío (ejemplo)", CUENTAS["Dueño de constructora"], CLAVE)
+                            "Darío (ejemplo)", CUENTAS["Dueño de constructora"], CLAVE, acepta_aviso=True)
+p._q("UPDATE usuarios SET correo_ok=1")   # cuentas de ejemplo: sin correo que confirmar
+ana = p.usuario(ana["id"])
 p.verificar(dario["empresa_id"])
 dario = p.usuario(dario["id"])
 p.agregar_personal(dario, "Sam (ejemplo)", CUENTAS["Supervisor"], CLAVE)
