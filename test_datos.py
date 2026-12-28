@@ -773,3 +773,44 @@ def test_denuncias_y_bajas(p, ana):
     with pytest.raises(Error):
         p.usuarios_admin(d)
     assert any("borró" in x["accion"] for x in p.bitacora_admin(a))
+
+
+def test_cotizacion_visita_calificacion_y_garantia(p, ana):
+    d = constructora(p)
+    r = pedir(p, ana, dano(p, ana), d)
+    p.accion(d, r["id"], "aceptar", {})
+    with pytest.raises(Error):
+        p.accion(d, r["id"], "visita", {"fecha": "2020-01-01T10:00"})
+    p.accion(d, r["id"], "visita", {"fecha": "2099-01-01T10:00"})
+    c = p.accion(d, r["id"], "cotizar", {"conceptos": [{"concepto": "Resane", "cantidad": "2", "precio": "150"}],
+                                        "dias": 3, "garantia": 6, "monto": 1})
+    assert c["monto"] == 300 and c["garantia"] == 6
+    with pytest.raises(Error):
+        p.accion(ana, r["id"], "calificar", {"estrellas": 5})
+    p.accion(ana, r["id"], "contratar", {})
+    listo = p.accion(d, r["id"], "atender", {"foto": foto()})
+    assert listo["garantia_hasta"] > listo["atendido"]
+    with pytest.raises(Error):
+        p.accion(d, r["id"], "calificar", {"estrellas": 5})
+    p.accion(ana, r["id"], "calificar", {"estrellas": 4, "resena": "Bien"})
+    with pytest.raises(Error):
+        p.accion(ana, r["id"], "calificar", {"estrellas": 1})
+    e = p.constructoras("Jalisco", "Zapopan")[0]
+    assert e["estrellas"] == 4 and e["resenas"] == ["Bien"]
+    assert p.accion(ana, r["id"], "garantia", {"motivo": "volvió la grieta"})["paso"] == "contratado"
+
+
+def test_pedir_demostracion_la_ve_solo_el_administrador(p, ana):
+    a = admin(p)
+    x = {"nombre": "Lu", "empresa": "Obras Lu", "telefono": "3312345678", "correo": "lu@ejemplo.test",
+         "acepta_aviso": True}
+    with pytest.raises(Error):
+        p.pedir_demo({**x, "acepta_aviso": False})
+    p.buzon.clear()
+    p.pedir_demo(x)
+    assert p.buzon and "3312345678" not in p.buzon[-1][1]
+    with pytest.raises(Error):
+        p.interesados(ana)
+    i = p.interesados(a)[0]
+    p.atender_interesado(a, i["id"], True)
+    assert p.interesados(a)[0]["atendido"] == 1

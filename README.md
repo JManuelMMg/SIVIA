@@ -14,6 +14,9 @@ SIVIA es una ayuda para detectar y dar seguimiento. **No dictamina la seguridad 
 | Dueño de constructora | Lo del supervisor, más resumen, equipo, datos de la empresa y bitácora |
 | Administrador | Aprobar constructoras, atender denuncias, dar de baja cuentas y ver la bitácora (entra con código por correo) |
 
+Para vender: página «Para constructoras» con pedido de demostración, cotización por conceptos con garantía (se guarda en
+PDF), agenda de visitas, calificaciones de clientes y exportación a Excel.
+
 Incluye un tutorial paso a paso y un asistente («Siv») que responde con textos preparados; no usa IA.
 
 ## Arrancar

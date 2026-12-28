@@ -10,7 +10,7 @@ import json
 import secrets
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -102,7 +102,10 @@ TABLAS = """
     CREATE TABLE IF NOT EXISTS danos(id {id}, creado TEXT, autor_id INTEGER,
       empresa_id INTEGER, obra_id INTEGER, dano TEXT, donde TEXT, estado TEXT, municipio TEXT, urgencia TEXT,
       foto TEXT, foto_despues TEXT, paso TEXT, constructora_id INTEGER, telefono TEXT, monto DOUBLE PRECISION,
-      dias DOUBLE PRECISION, motivo TEXT, plano_id INTEGER, asignado_id INTEGER);
+      dias DOUBLE PRECISION, motivo TEXT, plano_id INTEGER, asignado_id INTEGER, conceptos TEXT, garantia INTEGER, visita TEXT,
+      atendido TEXT, calificacion INTEGER, resena TEXT);
+    CREATE TABLE IF NOT EXISTS interesados(id {id}, fecha TEXT, nombre TEXT, empresa TEXT, telefono TEXT,
+      correo TEXT, mensaje TEXT, atendido INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS denuncias(id {id}, fecha TEXT, dano_id INTEGER, usuario_id INTEGER,
       motivo TEXT, resuelta TEXT);
     CREATE TABLE IF NOT EXISTS medidas(id {id}, dano_id INTEGER, fecha TEXT, mm DOUBLE PRECISION);
@@ -133,7 +136,9 @@ class Plataforma:
                 self._q(sentencia.strip().replace("{id}", self.bd.identidad))
         # bases creadas antes: se agregan las columnas; sus cuentas quedan como confirmadas
         for tabla, columna in (("usuarios", "correo_ok INTEGER DEFAULT 1"), ("usuarios", "acepto_aviso TEXT"),
-                               ("danos", "asignado_id INTEGER")):
+                               ("danos", "asignado_id INTEGER"), ("danos", "conceptos TEXT"),
+                               ("danos", "garantia INTEGER"), ("danos", "visita TEXT"), ("danos", "atendido TEXT"),
+                               ("danos", "calificacion INTEGER"), ("danos", "resena TEXT")):
             try:
                 self._q(f"SELECT {columna.split()[0]} FROM {tabla} LIMIT 1")
             except Exception:
@@ -389,8 +394,8 @@ class Plataforma:
         empresas = sorted({d["constructora_id"] for d in filas if d["constructora_id"]})
         if empresas:
             marcas = ",".join("?" * len(empresas))
-            nombres = {e["id"]: e["nombre"] for e in
-                       self._q(f"SELECT id,nombre FROM empresas WHERE id IN ({marcas})", *empresas)}
+            nombres = {e["id"]: e for e in
+                       self._q(f"SELECT id,nombre,telefono FROM empresas WHERE id IN ({marcas})", *empresas)}
         asignados = {}
         ids_personal = sorted({d["asignado_id"] for d in filas if d["asignado_id"]})
         if ids_personal and u["rol"] != "particular":
@@ -404,11 +409,15 @@ class Plataforma:
             d.update(categoria=cat, consejo=consejo, folio=f"SIVIA-{d['id']:05d}",
                      medidas=medidas.get(d["id"], []), testigos=1 + testigos.get(d["id"], 0))
             if d["constructora_id"]:
-                d["constructora"] = nombres[d["constructora_id"]]
+                d["constructora"] = nombres[d["constructora_id"]]["nombre"]
+                d["constructora_tel"] = nombres[d["constructora_id"]]["telefono"]
+            d["conceptos"] = json.loads(d["conceptos"] or "[]")
+            d["garantia_hasta"] = self._fin_garantia(d)
             if u["rol"] in EMPRESA and not d["empresa_id"] and d["paso"] not in CON_CONTACTO:
                 d["donde"] = d["telefono"] = None          # hasta aceptar, sin dirección ni teléfono
             if u["rol"] == "cuadrilla":
                 d["telefono"] = d["monto"] = d["dias"] = None   # va al lugar; no habla de dinero
+                d["conceptos"] = []
             if u["rol"] == "particular":
                 d.pop("asignado_id")
             else:
@@ -416,6 +425,15 @@ class Plataforma:
             d.pop("autor_id")
             salida.append(d)
         return salida
+
+    @staticmethod
+    def _fin_garantia(d):
+        """Último día de la garantía: meses contados desde que se marcó atendido."""
+        if not (d.get("garantia") and d.get("atendido")):
+            return None
+        ini = date.fromisoformat(d["atendido"])
+        m = ini.month - 1 + d["garantia"]
+        return date(ini.year + m // 12, m % 12 + 1, min(ini.day, 28)).isoformat()
 
     def lista_danos(self, u):
         self._sesion_requerida(u)
@@ -444,6 +462,16 @@ class Plataforma:
                           foto=self._imagen(x.get("foto")), paso="guardado")
         self._anota(u["empresa_id"], u, f"guardó daño {rid} en obra")
         return self._presenta(u, self._uno("SELECT * FROM danos WHERE id=?", rid))
+
+    @staticmethod
+    def _conceptos(lista):
+        if not lista:
+            return []
+        if not isinstance(lista, list) or len(lista) > 30:
+            raise Error("Revisa los conceptos.")
+        return [{"concepto": _texto(i.get("concepto") if isinstance(i, dict) else "", "el concepto", 120),
+                 "cantidad": _numero(i.get("cantidad"), "la cantidad", 1e6),
+                 "precio": _numero(i.get("precio"), "el precio", 1e8)} for i in lista]
 
     def _busca_dano(self, u, rid):
         d = next((d for d in self._visibles(u) if d["id"] == rid), None)
@@ -494,7 +522,7 @@ class Plataforma:
             exige(gestor and not obra, "solicitado", "aceptado", "cotizado")
             c = dict(paso="guardado", motivo=_texto(x.get("motivo"), "el motivo", 200), constructora_id=None,
                      telefono=None, monto=None, dias=None, plano_id=None,
-                     asignado_id=None)
+                     asignado_id=None, conceptos=None, garantia=None, visita=None)
         elif nombre == "urgencia":
             exige(gestor)
             if x.get("urgencia") not in URGENCIAS:
@@ -502,8 +530,38 @@ class Plataforma:
             c = dict(urgencia=x["urgencia"])
         elif nombre == "cotizar":
             exige(gestor and not obra, "aceptado", "cotizado")
-            c = dict(paso="cotizado", monto=_numero(x.get("monto"), "el monto", 1e8),
-                     dias=_numero(x.get("dias"), "los días", 3650))
+            conceptos = self._conceptos(x.get("conceptos"))
+            monto = round(sum(i["cantidad"] * i["precio"] for i in conceptos), 2) if conceptos else x.get("monto")
+            try:
+                garantia = int(x.get("garantia") or 0)
+            except (TypeError, ValueError):
+                garantia = -1
+            if not 0 <= garantia <= 120:
+                raise Error("Revisa los meses de garantía.")
+            c = dict(paso="cotizado", monto=_numero(monto, "el monto", 1e8), dias=_numero(x.get("dias"), "los días", 3650),
+                     conceptos=json.dumps(conceptos, ensure_ascii=False), garantia=garantia)
+        elif nombre == "visita":
+            exige(gestor and not obra, "aceptado", "cotizado", "contratado")
+            try:
+                cuando = datetime.fromisoformat(str(x.get("fecha")))
+            except ValueError:
+                raise Error("Elige el día y la hora de la visita.")
+            if cuando.date() < date.today():
+                raise Error("La visita no puede ser en el pasado.")
+            c = dict(visita=cuando.isoformat(timespec="minutes"))
+        elif nombre == "calificar":
+            exige(particular and d["constructora_id"], "atendido", "cerrado")
+            if d["calificacion"]:
+                raise Error("Ya calificaste este trabajo.", 409)
+            if x.get("estrellas") not in (1, 2, 3, 4, 5):
+                raise Error("Elige de 1 a 5 estrellas.")
+            c = dict(calificacion=x["estrellas"], resena=str(x.get("resena") or "").strip()[:300])
+        elif nombre == "garantia":
+            exige(particular and d["constructora_id"], "atendido", "cerrado")
+            fin = self._fin_garantia(d)
+            if not fin or date.today().isoformat() > fin:
+                raise Error("Este trabajo no tiene garantía vigente.", 409)
+            c = dict(paso="contratado", motivo="Garantía: " + _texto(x.get("motivo"), "qué falló", 180))
         elif nombre == "contratar":
             exige(particular, "cotizado")
             c = dict(paso="contratado")
@@ -523,7 +581,7 @@ class Plataforma:
                 exige(not d["constructora_id"], "guardado", "entregado")
             else:
                 exige(True, *(("guardado",) if obra else ("contratado",)))
-            c = dict(paso="atendido")
+            c = dict(paso="atendido", atendido=date.today().isoformat())
             if not particular:
                 c["foto_despues"] = self._imagen(x.get("foto"))
         elif nombre == "cerrar":
@@ -549,8 +607,9 @@ class Plataforma:
         folio = f"SIVIA-{d['id']:05d}"
         al_cliente = {"aceptar": "La constructora aceptó tu solicitud", "cotizar": "Ya tienes una cotización",
                       "rechazar": "La constructora no puede atender tu solicitud",
-                      "atender": "Marcaron tu daño como atendido"}
-        al_dueno = {"pedir": "Te llegó una solicitud de revisión", "contratar": "Aceptaron tu cotización"}
+                      "atender": "Marcaron tu daño como atendido", "visita": "Agendaron una visita"}
+        al_dueno = {"pedir": "Te llegó una solicitud de revisión", "contratar": "Aceptaron tu cotización",
+                    "garantia": "Un cliente pidió aplicar la garantía"}
         if accion == "asignar":
             ids, texto = [d["asignado_id"]], "Te asignaron un trabajo"
         elif accion in al_dueno:
@@ -624,7 +683,11 @@ class Plataforma:
         for e in self._q("SELECT * FROM empresas WHERE verificada=1 AND estado=? ORDER BY nombre", estado):
             if _norma(municipio) in [_norma(m) for m in e["municipios"].split(",")]:
                 n = self._uno("SELECT COUNT(*) n FROM danos WHERE constructora_id=? AND paso='cerrado'", e["id"])["n"]
-                salida.append({"id": e["id"], "nombre": e["nombre"], "trabajos": n})
+                r = self._q("SELECT calificacion,resena FROM danos WHERE constructora_id=? AND calificacion IS NOT NULL "
+                            "ORDER BY id DESC", e["id"])
+                salida.append({"id": e["id"], "nombre": e["nombre"], "trabajos": n, "opiniones": len(r),
+                               "estrellas": round(sum(f["calificacion"] for f in r) / len(r), 1) if r else None,
+                               "resenas": [f["resena"] for f in r if f["resena"]][:2]})
         return salida
 
     def crear_obra(self, u, nombre, municipio):
@@ -730,6 +793,33 @@ class Plataforma:
         self._sesion_requerida(u, "admin")
         return self._q("SELECT b.fecha,b.usuario,b.accion,e.nombre AS empresa FROM bitacora b "
                        "LEFT JOIN empresas e ON e.id=b.empresa_id ORDER BY b.id DESC LIMIT 200")
+
+    # ---------- interesados en contratar la plataforma ----------
+    def pedir_demo(self, x):
+        self._exige_datos(x.get("acepta_aviso"))
+        correo = _texto(x.get("correo"), "tu correo", 120).lower()
+        if "@" not in correo or any(c.isspace() or c in ",;<>" for c in correo):
+            raise Error("Revisa el correo.")
+        self._nuevo("interesados", fecha=datetime.now().isoformat(timespec="minutes"),
+                    nombre=_texto(x.get("nombre"), "tu nombre", 80), empresa=_texto(x.get("empresa"), "tu empresa"),
+                    telefono=_telefono(x.get("telefono")), correo=correo,
+                    mensaje=str(x.get("mensaje") or "").strip()[:500])
+        for a in self._q("SELECT correo FROM usuarios WHERE rol='admin' AND activo=1"):
+            self.enviar(a["correo"], "SIVIA: una constructora pidió una demostración",
+                        "Entra a SIVIA como administrador y abre «Interesados».")
+
+    @staticmethod
+    def _exige_datos(acepta):
+        if acepta is not True:
+            raise Error("Para contactarte acepta el aviso de privacidad.")
+
+    def interesados(self, u):
+        self._sesion_requerida(u, "admin")
+        return self._q("SELECT * FROM interesados ORDER BY atendido, id DESC LIMIT 200")
+
+    def atender_interesado(self, u, iid, atendido):
+        self._sesion_requerida(u, "admin")
+        self._cambia("interesados", iid, atendido=int(bool(atendido)))
 
     # ---------- planos ----------
     def lista_planos(self, u):

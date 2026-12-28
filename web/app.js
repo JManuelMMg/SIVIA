@@ -131,7 +131,7 @@ function inicio() {
       perfil("casa", "Para tu casa", "Cada daño con su foto, y tú decides a quién llamar.",
         ["Mide si una grieta crece", "Pide cotización sin dar tu teléfono hasta que acepten", "Imprime la hoja o guárdala en PDF"], ir("Revisar mi casa", "edif", "principal")),
       perfil("obra", "Para constructoras", "Las solicitudes de tu zona, ordenadas por urgencia.",
-        ["Cotiza desde el mismo registro", "Lleva tus obras y la foto del después", "Da acceso a tus supervisores"], enlace("Registrar constructora", "constructora", "principal")),
+        ["Cotiza desde el mismo registro", "Lleva tus obras y la foto del después", "Da acceso a tus supervisores"], enlace("Ver qué incluye", "ventas", "principal")),
       perfil("calle", "Para tu calle", "Junta el reporte y llévalo a tu municipio.",
         ["La foto sugiere el tipo de daño y puede equivocarse", "Súmate a un reporte que ya existe", "Imprime la hoja con folio"], ir("Reportar en la calle", "vial", "principal"))),
     h("section", { class: "registrables" }, h("h2", {}, "Qué puedes registrar"), cinta("edif"), cinta("vial")),
@@ -173,6 +173,25 @@ function acceso() {
       formulario([campo("Correo", entrada("correo", { type: "email", required: "", autocomplete: "username" })), campo("Contraseña", entrada("clave", { type: "password", required: "", autocomplete: "current-password" }))], "Entrar", d => entrar(d, "/api/entrar")), h("p", {}, h("a", { href: "#recuperar" }, "Olvidé mi contraseña"))),
     h("section", { class: "caja" }, h("h2", {}, "Crear cuenta personal"), h("p", { class: "gris" }, "Para guardar tus daños y pedir ayuda."),
       formulario([...cuentaNueva(), casillaAviso()], "Crear cuenta", d => entrar(conAviso(d), "/api/registro")))));
+}
+
+function ventas() {
+  const punto = (t, x) => h("article", { class: "caja" }, h("h3", {}, t), h("p", {}, x));
+  pon(vista, h("section", { class: "banda" }, h("div", {}, h("h2", {}, "Más trabajos y menos papeleo"), "Recibe solicitudes de tu zona con foto y urgencia, cotiza y da seguimiento en un solo lugar."), h("a", { class: "boton", href: "#constructora" }, "Registrar mi constructora")),
+    h("div", { class: "rej" },
+      punto("Clientes con el problema a la vista", "Cada solicitud llega con foto, municipio y urgencia sugerida. Solo te llega la del cliente que te eligió."),
+      punto("Cotiza en minutos", "Conceptos, días y garantía. El cliente la acepta desde su cuenta y se puede guardar en PDF."),
+      punto("Tu equipo en orden", "Agenda visitas, asigna cuadrillas y recibe la foto del trabajo terminado."),
+      punto("Tu reputación cuenta", "Las calificaciones vienen solo de trabajos atendidos dentro de SIVIA."),
+      punto("Obras y planos", "Lleva los daños de cada obra y márcalos sobre el plano."),
+      punto("Tus cifras", "Lo cotizado, lo contratado y lo urgente. Exporta a Excel cuando quieras.")),
+    h("section", { class: "caja estrecha" }, h("h2", {}, "Pide una demostración"), h("p", { class: "gris" }, "Déjanos tus datos y te buscamos."),
+      formulario([campo("Tu nombre", entrada("nombre", { required: "", autocomplete: "name" })), campo("Empresa", entrada("empresa", { required: "", autocomplete: "organization" })),
+        campo("Teléfono", entrada("telefono", { type: "tel", required: "" })), campo("Correo", entrada("correo", { type: "email", required: "", autocomplete: "email" })),
+        campo("¿Qué tipo de obra haces? (opcional)", entrada("mensaje", { maxlength: "500" })), casillaAviso()], "Pedir demostración", async (v, f) => {
+        await api("/api/demo", conAviso(v));
+        f.replaceChildren(h("p", { role: "status" }, "Listo. Te vamos a contactar."));
+      })));
 }
 
 function constructora() {
@@ -221,7 +240,7 @@ function privacidad() {
     punto("Responsable", `${AVISO.responsable || falta}, con domicilio en ${AVISO.domicilio || falta}, es responsable de tus datos personales conforme a la Ley Federal de Protección de Datos Personales en Posesión de los Particulares.`),
     punto("Qué datos tratamos", "Nombre, correo, contraseña (guardada cifrada), teléfono cuando pides una revisión, las fotos y planos que subes, la ubicación que escribes (estado, municipio y referencia) y las medidas, notas y cotizaciones de cada registro.",
       "No pedimos datos sensibles. Al tomar fotos evita que salgan personas, placas o documentos. A las fotos les quitamos los metadatos, incluida la posición GPS."),
-    punto("Para qué", "Para crear y proteger tu cuenta, guardar y dar seguimiento a tus registros, y ponerte en contacto con la constructora que tú elijas. No usamos tus datos para publicidad."),
+    punto("Para qué", "Para crear y proteger tu cuenta, guardar y dar seguimiento a tus registros, y ponerte en contacto con la constructora que tú elijas. Si pides una demostración, usamos tu nombre, empresa, teléfono y correo solo para contactarte. Las calificaciones que escribas se muestran sin tu nombre a otros clientes. No usamos tus datos para publicidad de terceros."),
     punto("Con quién se comparten", "La constructora que elijas ve la foto, el municipio y el plano que adjuntes; tu teléfono y dirección, solo cuando acepta tu solicitud. Si alguien más reporta el mismo daño de calle, solo se muestra cuántas personas lo vieron.",
       "Usamos proveedores de base de datos, almacenamiento y correo que tratan los datos por nuestra cuenta, con servidores fuera de México. No vendemos tus datos."),
     punto("Tus derechos (ARCO)", `Puedes pedir acceso, rectificación, cancelación u oposición, o retirar tu consentimiento, escribiendo a ${AVISO.contacto || falta}. Indica tu nombre, el correo de tu cuenta y lo que pides.`),
@@ -368,8 +387,9 @@ function detalle(d, recargar) {
   };
   const acciones = [];
   if (d.paso === "solicitado" && empresa()) acciones.push(boton("Aceptar solicitud", () => hacer("aceptar"), "principal"));
-  if (empresa() && !obra && ["aceptado", "cotizado"].includes(d.paso))
-    acciones.push(formulario([campo("Monto en pesos", entrada("monto", { type: "number", min: "1", required: "" })), campo("Días de trabajo", entrada("dias", { type: "number", min: "1", required: "" }))], "Enviar cotización", v => hacer("cotizar", v)));
+  if (empresa() && !obra && ["aceptado", "cotizado"].includes(d.paso)) acciones.push(cotizador(d, hacer));
+  if (empresa() && !obra && ["aceptado", "cotizado", "contratado"].includes(d.paso))
+    acciones.push(formulario([campo("Día y hora de la visita", entrada("fecha", { type: "datetime-local", value: d.visita || "", required: "" }))], "Agendar visita", v => hacer("visita", v)));
   if (empresa() && !obra && ["solicitado", "aceptado", "cotizado"].includes(d.paso))
     acciones.push(formulario([campo("Motivo del rechazo", entrada("motivo", { required: "" }))], "Rechazar", v => hacer("rechazar", v)));
   const subirDespues = () => {
@@ -401,6 +421,12 @@ function detalle(d, recargar) {
     if (vial && d.paso === "guardado") acciones.push(boton("Ya entregué la hoja al municipio", () => hacer("entregar")));
     if (!d.constructora && ["guardado", "entregado"].includes(d.paso)) acciones.push(boton("Ya lo arreglaron", () => hacer("atender")));
   }
+  if (yo.rol === "particular" && d.constructora && ["atendido", "cerrado"].includes(d.paso)) {
+    if (!d.calificacion) acciones.push(formulario([campo("¿Cómo te fue?", lista("estrellas", [5, 4, 3, 2, 1].map(n => [n, "★".repeat(n)]))),
+      campo("Comentario (lo verán otros clientes; no pongas datos personales)", entrada("resena", { maxlength: "300" }))], "Calificar", v => hacer("calificar", { estrellas: Number(v.estrellas), resena: v.resena })));
+    if (d.garantia_hasta && d.garantia_hasta >= new Date().toLocaleDateString("sv"))
+      acciones.push(formulario([campo("Qué falló", entrada("motivo", { required: "", maxlength: "180" }))], "Pedir garantía", v => hacer("garantia", v)));
+  }
   const propio = !cuadrilla && (!d.constructora || empresa());
   if (d.paso === "atendido" && propio) acciones.push(boton("Cerrar", () => hacer("cerrar"), "principal"));
   if (["atendido", "cerrado"].includes(d.paso) && propio) acciones.push(boton("Reabrir", () => hacer("reabrir")));
@@ -420,7 +446,11 @@ function detalle(d, recargar) {
     h("ol", { class: "linea" }, pasos.map((p, i) => h("li", { class: i <= va ? "hecho" : "" }, PASOS[p]))),
     h("div", { class: "fotos" }, h("img", { src: `/archivos/${d.foto}`, alt: "Antes" }), d.foto_despues ? h("img", { src: `/archivos/${d.foto_despues}`, alt: "Después" }) : null),
     d.constructora && !empresa() ? h("p", {}, `Constructora: ${d.constructora}`) : null,
-    d.motivo && !empresa() ? h("p", { class: "error" }, `Solicitud rechazada: ${d.motivo}`) : null,
+    d.motivo ? h("p", { class: "error" }, d.motivo.startsWith("Garantía") ? d.motivo : `Solicitud rechazada: ${d.motivo}`) : null,
+    d.visita ? h("p", {}, `Visita: ${cuando(d.visita)}`) : null,
+    d.garantia_hasta ? h("p", { class: "gris" }, `Garantía hasta el ${d.garantia_hasta}`) : null,
+    d.calificacion ? h("p", {}, `Calificación: ${"★".repeat(d.calificacion)} ${d.resena || ""}`) : null,
+    d.conceptos.length ? tabla(filasCotizacion(d)) : null,
     d.asignado ? h("p", { class: "gris" }, `Cuadrilla: ${d.asignado}`) : null,
     d.monto ? h("h3", {}, `Cotización: ${pesos(d.monto)} · ${d.dias} días`) : null,
     empresa() && d.telefono ? h("p", {}, `Teléfono del cliente: ${d.telefono}`) : null,
@@ -429,12 +459,39 @@ function detalle(d, recargar) {
   if (!dialogo.open) dialogo.showModal();
 }
 
+const cuando = t => new Date(t).toLocaleString("es-MX", { dateStyle: "long", timeStyle: "short" });
+const filasCotizacion = d => [["Concepto", "Cantidad", "Precio", "Importe"], ...d.conceptos.map(c => [c.concepto, String(c.cantidad), pesos(c.precio), pesos(c.cantidad * c.precio)])];
+
+// Cotización por conceptos: el total se suma solo y el servidor lo vuelve a calcular.
+function cotizador(d, hacer) {
+  const caja = h("div"), total = h("p", { role: "status" });
+  const filas = () => [...caja.children].map(f => Object.fromEntries([...f.querySelectorAll("input")].map(i => [i.name, i.value])));
+  const suma = () => { total.textContent = `Total: ${pesos(filas().reduce((s, f) => s + f.cantidad * f.precio, 0))}`; };
+  const nueva = (c = {}) => {
+    const f = h("div", { class: "concepto" }, entrada("concepto", { placeholder: "Concepto", "aria-label": "Concepto", value: c.concepto || "", required: "", maxlength: "120" }),
+      entrada("cantidad", { type: "number", step: "0.01", min: "0.01", placeholder: "Cantidad", "aria-label": "Cantidad", value: c.cantidad || "1", required: "" }),
+      entrada("precio", { type: "number", step: "0.01", min: "0.01", placeholder: "Precio unitario", "aria-label": "Precio unitario", value: c.precio || "", required: "" }),
+      boton("Quitar", () => { if (caja.children.length > 1) { f.remove(); suma(); } }));
+    f.oninput = suma;
+    caja.append(f);
+  };
+  (d.conceptos.length ? d.conceptos : [{}]).forEach(nueva);
+  suma();
+  return formulario([h("h3", {}, "Cotización"), caja, h("p", {}, boton("Agregar concepto", () => nueva())), total,
+    campo("Días de trabajo", entrada("dias", { type: "number", min: "1", value: d.dias || "", required: "" })),
+    campo("Meses de garantía (0 si no das)", entrada("garantia", { type: "number", min: "0", max: "120", value: d.garantia ?? "0" }))],
+    "Enviar cotización", v => hacer("cotizar", { conceptos: filas(), dias: v.dias, garantia: v.garantia }));
+}
+
 async function imprimir(d) {
   const fotos = [d.foto, d.foto_despues].filter(Boolean).map((f, i) => h("img", { src: `/archivos/${f}`, alt: i ? "Después" : "Antes" }));
   const logo = h("img", { class: "logo", src: "/logo.png", alt: "SIVIA" });
   $("#hoja").replaceChildren(logo, h("h1", {}, `SIVIA · Folio ${d.folio}`), h("p", {}, `${d.dano} · ${d.donde || ""} · ${d.municipio}, ${d.estado}`),
     h("p", {}, `Urgencia: ${d.urgencia} · Situación: ${PASOS[d.paso]} · Personas que lo reportan: ${d.testigos}`), ...fotos,
-    ...d.medidas.map(x => h("p", {}, `Medida del ${x.fecha}: ${x.mm} mm`)), h("p", {}, "Registro informativo. No es un dictamen técnico."));
+    ...d.medidas.map(x => h("p", {}, `Medida del ${x.fecha}: ${x.mm} mm`)),
+    ...(d.monto ? [h("h2", {}, `Cotización de ${d.constructora || yo.empresa?.nombre || ""}`), h("p", {}, `Teléfono: ${d.constructora_tel || ""}`),
+      d.conceptos.length ? tabla(filasCotizacion(d)) : "", h("p", {}, `Total: ${pesos(d.monto)} · ${d.dias} días de trabajo · Garantía: ${d.garantia ? `${d.garantia} meses` : "no incluida"}`)] : []),
+    h("p", {}, "Registro informativo. No es un dictamen técnico."));
   await Promise.all([logo, ...fotos].map(i => i.decode().catch(() => {})));
   dialogo.close();
   print();
@@ -450,7 +507,8 @@ async function pedir(d, recargar) {
   }
   pon(dialogo, h("h2", {}, "Pedir revisión"), formulario([
     h("p", { class: "gris" }, "Elige una. Solo esa constructora verá tu solicitud; tu teléfono y dirección, hasta que la acepte."),
-    empresas.map((e, i) => h("label", {}, entrada("empresa_id", { type: "radio", value: e.id, checked: !i }), `${e.nombre} · ${e.trabajos} trabajo(s) cerrado(s) en SIVIA`)),
+    empresas.map((e, i) => h("label", {}, entrada("empresa_id", { type: "radio", value: e.id, checked: !i }), `${e.nombre} · ${e.estrellas ? `★ ${e.estrellas} (${e.opiniones})` : "sin calificaciones"} · ${e.trabajos} trabajo(s) cerrado(s)`,
+      e.resenas.map(r => h("span", { class: "gris", style: "display:block" }, `«${r}»`)))),
     campo("Tu teléfono", entrada("telefono", { type: "tel", required: "" })),
     planos.length ? campo("Adjuntar un plano (opcional)", lista("plano_id", [["", "Ninguno"], ...planos.map(p => [p.id, p.nombre])])) : null,
     h("label", {}, entrada("acepto", { type: "checkbox" }), "Acepto compartir la foto y la ubicación, y mi teléfono y dirección cuando acepten."),
@@ -495,10 +553,21 @@ async function registros(titulo, filtro, vacio) {
   })));
 }
 
+// CSV que Excel abre directo. Lo que empiece como fórmula se escribe como texto.
+async function exportar() {
+  const danos = await api("/api/danos");
+  const celda = v => { const t = String(v ?? ""); return `"${(/^[=+\-@\t]/.test(t) ? `'${t}` : t).replaceAll('"', '""')}"`; };
+  const filas = [["Folio", "Fecha", "Daño", "Urgencia", "Situación", "Municipio", "Dónde", "Cuadrilla", "Monto", "Días", "Visita", "Calificación"],
+    ...danos.map(d => [d.folio, d.creado.replace("T", " "), d.dano, d.urgencia, PASOS[d.paso], d.municipio, d.donde, d.asignado, d.monto, d.dias, d.visita?.replace("T", " "), d.calificacion])];
+  const url = URL.createObjectURL(new Blob(["\ufeff" + filas.map(f => f.map(celda).join(",")).join("\r\n")], { type: "text/csv" }));
+  h("a", { href: url, download: "sivia.csv" }).click();
+  URL.revokeObjectURL(url);
+}
+
 const COLUMNAS = [["Por responder", ["solicitado"]], ["En cotización", ["aceptado", "cotizado"]], ["En obra", ["contratado"]], ["Atendidas", ["atendido", "cerrado"]]];
 async function solicitudes() {
   const danos = (await api("/api/danos")).filter(d => !d.obra_id);
-  pon(vista, h("h2", {}, "Solicitudes"), h("div", { class: "tablero", "data-t": "tablero" }, COLUMNAS.map(([titulo, pasos]) => {
+  pon(vista, h("div", { class: "fila entre" }, h("h2", {}, "Solicitudes"), boton("Exportar a Excel", exportar)), h("div", { class: "tablero", "data-t": "tablero" }, COLUMNAS.map(([titulo, pasos]) => {
     const suyas = danos.filter(d => pasos.includes(d.paso));
     return h("div", { class: "columna" }, h("h3", {}, `${titulo} · ${suyas.length}`), suyas.map(d => h("div", { class: "caja entra" },
       nivel(d.urgencia), h("h3", {}, d.dano), h("p", { class: "gris" }, `${d.folio} · ${d.donde || d.municipio}`), boton("Ver detalle", () => detalle(d, solicitudes)))));
@@ -531,6 +600,8 @@ function grafica(d) {
     h("div", { class: "graf" }, grupos.map(([t], i) => h("div", {}, h("b", {}, String(cuantos[i])), h("i", { style: `height:${cuantos[i] / tope * 120}px` }), t))));
 }
 
+const estrellas = d => { const c = d.filter(x => x.calificacion); return c.length ? `★ ${(c.reduce((s, x) => s + x.calificacion, 0) / c.length).toFixed(1)}` : "—"; };
+
 async function resumen() {
   const [d, o] = await Promise.all([api("/api/danos"), api("/api/obras")]);
   const abiertos = d.filter(x => !["atendido", "cerrado"].includes(x.paso));
@@ -538,7 +609,11 @@ async function resumen() {
   pon(vista, h("h2", {}, yo.empresa.nombre),
     yo.empresa.verificada ? null : h("p", { class: "caja error" }, "Tu empresa está en revisión: todavía no aparece para los clientes."),
     h("div", { class: "rej", "data-t": "cifras" }, cifra(d.filter(x => x.paso === "solicitado").length, "solicitudes por responder"), cifra(abiertos.filter(x => x.urgencia === "urgente").length, "urgentes abiertos"), cifra(o.length, "obras"), cifra(d.length - abiertos.length, "daños atendidos")),
+    h("div", { class: "rej" }, cifra(pesos(d.filter(x => x.paso === "cotizado").reduce((s, x) => s + x.monto, 0)), "cotizado sin respuesta"),
+      cifra(pesos(d.filter(x => !x.obra_id && ["contratado", "atendido", "cerrado"].includes(x.paso)).reduce((s, x) => s + x.monto, 0)), "en trabajos contratados"),
+      cifra(estrellas(d), "calificación de tus clientes")),
     grafica(d),
+    h("h3", {}, "Próximas visitas"), listado(d.filter(x => x.visita && x.visita >= new Date().toLocaleDateString("sv")).sort((a, b) => a.visita.localeCompare(b.visita)).map(x => h("div", { class: "item" }, h("span", { class: "texto" }, h("b", {}, cuando(x.visita)), h("br"), `${x.folio} · ${x.donde || x.municipio}`), boton("Ver detalle", () => detalle(x, resumen)))), "Sin visitas agendadas."),
     h("h3", {}, "Lo urgente"), listado(abiertos.filter(x => x.urgencia === "urgente").map(x => fila(x, resumen)), "Nada urgente."));
 }
 
@@ -598,6 +673,13 @@ async function denuncias() {
     h("span", { class: "texto" }, h("b", {}, `${n.dano} · ${n.municipio}, ${n.estado}`), h("br"), h("span", { class: "gris" }, `«${n.motivo}» · ${n.denuncia} · ${n.fecha.replace("T", " ")}`)),
     boton("Descartar", () => resolver(n, false)),
     boton("Borrar registro", () => { if (confirm("Se borra el registro y sus fotos. No se puede deshacer.")) resolver(n, true); }))), "No hay denuncias pendientes."));
+}
+
+async function interesados() {
+  const todos = await api("/api/admin/interesados");
+  pon(vista, h("h2", {}, "Interesados"), listado(todos.map(i => h("div", { class: "item" },
+    h("span", { class: "texto" }, h("b", {}, `${i.empresa} · ${i.nombre}`), h("br"), h("span", { class: "gris" }, `${i.telefono} · ${i.correo} · ${i.fecha.replace("T", " ")}`), i.mensaje ? h("span", { class: "gris", style: "display:block" }, i.mensaje) : null),
+    boton(i.atendido ? "Marcar pendiente" : "Ya lo contacté", () => intenta(() => api(`/api/admin/interesados/${i.id}`, { atendido: !i.atendido }), interesados), i.atendido ? "" : "principal"))), "Nadie ha pedido demostración todavía."));
 }
 
 async function movimientos() {
@@ -693,11 +775,11 @@ async function planos(elegido) {
 
 // ---------- navegación ----------
 const mias = () => registros("Mis revisiones", () => true, "Todavía no guardas ningún daño.");
-const PANTALLAS = { aprobar, inicio, acceso, recuperar, privacidad, constructora, reportar, mias, planos, solicitudes, obras, resumen, equipo, empresa: datosEmpresa, tareas, usuarios, denuncias, movimientos };
+const PANTALLAS = { aprobar, inicio, acceso, recuperar, privacidad, constructora, reportar, mias, planos, solicitudes, obras, resumen, equipo, empresa: datosEmpresa, tareas, usuarios, denuncias, movimientos, ventas, interesados };
 const MENUS = {
-  admin: [["aprobar", "Constructoras"], ["denuncias", "Denuncias"], ["usuarios", "Usuarios"], ["movimientos", "Bitácora"]],
+  admin: [["aprobar", "Constructoras"], ["interesados", "Interesados"], ["denuncias", "Denuncias"], ["usuarios", "Usuarios"], ["movimientos", "Bitácora"]],
   cuadrilla: [["tareas", "Mis tareas"], ["planos", "Planos"], ["reportar", "Cámara"]],
-  visitante: [["inicio", "Inicio"], ["reportar", "Cámara"], ["constructora", "Soy constructora"]],
+  visitante: [["inicio", "Inicio"], ["reportar", "Cámara"], ["ventas", "Para constructoras"]],
   particular: [["mias", "Mis revisiones"], ["reportar", "Reportar"], ["planos", "Mis planos"]],
   supervisor: [["solicitudes", "Solicitudes"], ["obras", "Obras"], ["planos", "Planos"], ["reportar", "Cámara"]],
   dueno: [["resumen", "Resumen"], ["solicitudes", "Solicitudes"], ["obras", "Obras"], ["planos", "Planos"], ["reportar", "Cámara"], ["equipo", "Equipo"], ["empresa", "Empresa"]],
@@ -708,7 +790,7 @@ async function pintar() {
   if (dialogo.open) dialogo.close();
   const menu = MENUS[yo?.rol || "visitante"];
   let ruta = location.hash.slice(1);
-  const permitidas = [...menu.map(m => m[0]), "privacidad", ...(yo ? [] : ["acceso", "recuperar"])];
+  const permitidas = [...menu.map(m => m[0]), "privacidad", ...(yo ? [] : ["acceso", "recuperar", "constructora"])];
   if (!permitidas.includes(ruta)) ruta = menu[0][0];
   $("#menu").replaceChildren(...menu.map(([r, t]) => h("a", { href: `#${r}`, class: r === ruta ? "on" : "" }, t)));
   $("#cuenta").replaceChildren(yo

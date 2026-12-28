@@ -157,7 +157,7 @@ class Manejador(BaseHTTPRequestHandler):
         listas = {"/api/danos": p.lista_danos, "/api/planos": p.lista_planos, "/api/obras": p.lista_obras,
                   "/api/equipo": p.equipo, "/api/bitacora": p.bitacora, "/api/admin/empresas": p.empresas_admin,
                   "/api/cuadrilla": p.cuadrilla, "/api/admin/usuarios": p.usuarios_admin,
-                  "/api/admin/denuncias": p.lista_denuncias, "/api/admin/bitacora": p.bitacora_admin}
+                  "/api/admin/denuncias": p.lista_denuncias, "/api/admin/interesados": p.interesados, "/api/admin/bitacora": p.bitacora_admin}
         if ruta in listas:
             return self._enviar(200, listas[ruta](u))
         self._enviar(404, {"error": "No existe."})
@@ -198,6 +198,10 @@ class Manejador(BaseHTTPRequestHandler):
             else:
                 p.restablecer(x.get("correo"), x.get("codigo"), x.get("clave"))
             return self._enviar(200, {})
+        if ruta == "/api/demo":
+            p.limitar(f"demo:{self._quien()}", 3, 86400)
+            p.pedir_demo(x)
+            return self._enviar(200, {})
         u = p.de_sesion(self._ficha())
         if not u:
             raise datos.Error("Entra a tu cuenta.", 401)
@@ -208,6 +212,9 @@ class Manejador(BaseHTTPRequestHandler):
             return self._enviar(200, {})
         if m := re.fullmatch(r"/api/danos/(\d+)/denunciar", ruta):
             p.denunciar(u, int(m.group(1)), x.get("motivo"))
+            return self._enviar(200, {})
+        if m := re.fullmatch(r"/api/admin/interesados/(\d+)", ruta):
+            p.atender_interesado(u, int(m.group(1)), x.get("atendido"))
             return self._enviar(200, {})
         if m := re.fullmatch(r"/api/admin/usuarios/(\d+)", ruta):
             p.activar_usuario(u, int(m.group(1)), x.get("activo"))

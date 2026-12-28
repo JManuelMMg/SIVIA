@@ -262,3 +262,5 @@ details{background:var(--vidrio);backdrop-filter:blur(14px);border:1px solid var
 @media(max-width:800px){.orbita{height:360px;border-radius:30px}.orbita .giro button{width:150px;margin:-70px -75px}.orbita .centro{scale:.7}}
 @media(max-width:800px){.boca{height:calc(100svh - 135px);min-height:500px;padding:18px 12px}.boca h1{font-size:30px}.aro{width:130px}.pie{padding:12px}.pie .fila{gap:8px}.pie button{padding:8px 14px;font-size:14px}.dicho b{font-size:21px}.dicho span{font-size:14px}}
 .pie button.principal{background:linear-gradient(135deg,#b9542c,#94401f);border-color:#ffffff59;color:#fff}
+.concepto{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;align-items:center;margin-bottom:8px}
+@media(max-width:620px){.concepto{grid-template-columns:1fr 1fr}.concepto input[name=concepto]{grid-column:1/-1}}
