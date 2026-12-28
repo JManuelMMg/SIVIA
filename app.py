@@ -30,7 +30,7 @@ import inferencia  # noqa: E402  (detector de calle v9; sus dependencias se carg
 CLASE_A_DANO = {"alcantarilla_riesgo": "Coladera sin tapa", "alcantarilla_tapada": "Coladera tapada",
                 "arbol_riesgo": "Árbol o poste por caer", "dano_pavimento": "Bache"}
 WEB = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-       "/escena.js": ("escena.js", "text/javascript"), "/guia.js": ("guia.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css"),
+       "/orbita.js": ("orbita.js", "text/javascript"), "/guia.js": ("guia.js", "text/javascript"), "/portada.js": ("portada.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css"),
        "/logo.png": ("logo.png", "image/png"), "/icono.png": ("icono.png", "image/png")}
 CSP = ("default-src 'self'; script-src 'self' https://unpkg.com; worker-src 'self' blob: https://unpkg.com; "
        "connect-src 'self' https://unpkg.com; img-src 'self' data: blob:; media-src 'self' blob:; "

@@ -58,7 +58,7 @@ el límite por persona vea la dirección real del visitante (`SIVIA_PROXIES`, sa
 ## Límites
 
 - El detector sugiere daños de **calle**. Para concreto todavía no hay modelo: la persona elige.
-- El 3D y la lectura de PDF bajan librerías de unpkg.com.
+- La lectura de PDF baja librerías de unpkg.com.
 - No incluye cámaras de obra, plan de pago ni correos de aviso.
 
 ## Pruebas

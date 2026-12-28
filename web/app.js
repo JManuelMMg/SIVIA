@@ -1,6 +1,7 @@
 // Pantallas de SIVIA. Todo el texto entra con textContent; los permisos los decide el servidor.
-import { montar } from "/escena.js";
 import { cerrarTutorial, iniciarGuia, tutorialSiEsNuevo } from "/guia.js";
+import { animarPortada } from "/portada.js";
+import { montarOrbita } from "/orbita.js";
 
 const $ = s => document.querySelector(s);
 const vista = $("#vista"), dialogo = $("#dialogo");
@@ -77,42 +78,71 @@ function apagarCamara() {
 }
 
 // ---------- portada y cuentas ----------
+// Dibujos de la historia de una grieta (fijos, sin datos del usuario).
+const GRIETA = "M96 34 L128 74 L116 104 L158 132 L150 166 L188 196";
+const muro = extra => `<svg viewBox="0 0 280 230" role="img" aria-hidden="true"><rect width="280" height="230" fill="#e5e4e2"/>
+<path d="M0 58H280M0 116H280M0 174H280M70 0V58M180 58V116M90 116V174M200 174V230" stroke="#cfccc5" fill="none"/>${extra}</svg>`;
+const trazo = (color, ancho, clase = "trazo") => `<path class="${clase}" pathLength="1" d="${GRIETA}" fill="none" stroke="${color}" stroke-width="${ancho}" stroke-linejoin="round"/>`;
+const ETAPAS_PORTADA = [
+  ["La ves", "Tomas la foto en el momento, con tu celular o desde la galería.",
+    muro(trazo("#1a1a1a", 4) + '<path d="M62 44V18H92M192 18H222V44M222 188V214H192M92 214H62V188" fill="none" stroke="#c85a32" stroke-width="5"/>')],
+  ["La guardas", "Eliges qué es y dónde está. Queda con folio y fecha.",
+    muro(trazo("#1a1a1a", 4) + '<g class="sello"><rect x="148" y="24" width="112" height="44" fill="#2c3034"/><text x="204" y="52" text-anchor="middle" fill="#faf9f6" font-size="16">SIVIA-00003</text></g>')],
+  ["La mides", "Anotas el ancho cada semana. Si crece, lo verás en el historial.",
+    muro(trazo("#1a1a1a", 7) + '<g class="sello"><rect x="70" y="118" width="150" height="26" fill="#c59b27"/><path d="M80 118v12M95 118v8M110 118v12M125 118v8M140 118v12M155 118v8M170 118v12M185 118v8M200 118v12" stroke="#1a1a1a" stroke-width="2"/></g>')],
+  ["La arreglan", "Pides cotización a una constructora. Al terminar sube la foto del después.",
+    muro(trazo("#1a1a1a", 7, "") + trazo("#c85a32", 16) + '<g class="sello"><circle cx="230" cy="182" r="26" fill="#2f5d4a"/><path d="M218 182l9 9 16-18" fill="none" stroke="#fff" stroke-width="5"/></g>')],
+];
+
 function inicio() {
-  const escena = h("div", { class: "escena", "data-t": "escena", "aria-label": "Ejemplo de edificios y calle con daños señalados" });
   const ir = (texto, cat, clase) => boton(texto, () => { inicioCat = cat; location.hash = "reportar"; }, clase);
   const enlace = (texto, ruta, clase = "") => h("a", { href: `#${ruta}`, class: `boton ${clase}` }, texto);
-  const bloque = (titulo, ...hijos) => h("section", { class: "bloque" }, h("h2", {}, titulo), ...hijos);
-  const tarjeta = (titulo, puntos, accion) => h("article", { class: "caja tarjeta" }, h("h3", {}, titulo), h("ul", {}, puntos.map(p => h("li", {}, p))), accion);
-  const chips = cat => h("p", { class: "chips" }, Object.entries(DANOS).filter(([, d]) => d[1] === cat).map(([n]) => h("span", {}, n)));
+  const dibujo = svg => { const d = h("div", { class: "dibujo" }); d.innerHTML = svg; return d; };
+  const perfil = (clase, titulo, frase, puntos, accion) => h("article", { class: `perfil ${clase}` },
+    h("div", {}, h("h3", {}, titulo), h("p", {}, frase), accion), h("ul", {}, puntos.map(p => h("li", {}, p))));
+  const nombres = cat => Object.entries(DANOS).filter(([, d]) => d[1] === cat).map(([n]) => h("span", {}, n));
+  const cinta = cat => h("div", { class: "cinta" }, h("div", {}, nombres(cat), nombres(cat)));
+  const siv = () => h("span", { class: "siv", "aria-hidden": "true" }, h("i"), h("i"));
+  const dice = (texto, n, mio) => h("p", { class: `globo-chat${mio ? " mio" : ""}`, style: `--n:${n}` }, texto);
   const duda = (pregunta, respuesta) => h("details", {}, h("summary", {}, pregunta), h("p", {}, respuesta));
 
-  pon(vista,
-    h("section", { class: "heroe" },
-      h("div", {},
-        h("p", { class: "antetitulo" }, "Casa · Obra · Vialidad"),
+  const raiz = h("div", { class: "portada" },
+    h("section", { class: "tunel" },
+      h("div", { class: "boca", "data-t": "escena" },
         h("h1", {}, "Ve el daño antes de que crezca"),
-        h("p", { class: "gris" }, "Toma una foto de tu casa, tu obra o tu calle. Guarda el registro, pide ayuda a una constructora revisada y síguelo hasta que quede reparado."),
-        h("p", { class: "fila", "data-t": "empezar" }, ir("Reportar en casa o edificio", "edif", "principal"), ir("Reportar en la calle", "vial")),
-        h("p", {}, h("a", { href: "#constructora" }, "¿Eres constructora? Regístrala aquí"))),
-      escena),
-    bloque("Así funciona", h("ol", { class: "pasos" },
-      [["Toma la foto", "Con la cámara o desde tu galería."], ["Di qué ves y dónde", "Eliges el daño, el municipio y una referencia."],
-        ["Atiéndelo", "Pide cotización a una constructora o entrega la hoja en tu municipio."], ["Síguelo", "Mira cada etapa y la foto del después."]]
-        .map(([t, d]) => h("li", {}, h("h3", {}, t), h("p", { class: "gris" }, d))))),
-    bloque("Para quién es", h("div", { class: "rej" },
-      tarjeta("Para tu casa", ["Guarda cada daño con su foto y folio", "Mide si una grieta crece", "Pide cotización sin dar tu teléfono hasta que acepten", "Imprime la hoja o guárdala en PDF"], ir("Empezar", "edif", "principal")),
-      tarjeta("Para constructoras", ["Recibe solicitudes de tu zona", "Ordénalas por urgencia y cotiza", "Lleva tus obras y la foto del después", "Da acceso a tus supervisores"], enlace("Registrar constructora", "constructora", "principal")),
-      tarjeta("Para tu calle", ["Reporta baches, coladeras y árboles en riesgo", "La foto sugiere el tipo de daño", "Súmate a un reporte que ya existe", "Lleva la hoja a tu municipio"], ir("Reportar en la calle", "vial", "principal")))),
-    bloque("Qué puedes registrar", h("div", { class: "rej" },
-      h("div", {}, h("h3", {}, "Casa o edificio"), chips("edif"), h("p", { class: "gris" }, "Aquí el daño lo eliges tú.")),
-      h("div", {}, h("h3", {}, "Calle"), chips("vial"), h("p", { class: "gris" }, "Aquí SIVIA sugiere algunos a partir de la foto y puede equivocarse.")))),
-    bloque("Preguntas frecuentes",
+        h("div", { class: "hondo", "aria-hidden": "true" }, h("div", { class: "arcos" }), h("div", { class: "aro" })),
+        h("div", { class: "pie" },
+          h("p", { class: "dicho" }, h("b", {}, "Baja para recorrerlo."), h("span", {}, "Registra el daño y síguelo hasta que quede reparado.")),
+          h("p", { class: "fila", "data-t": "empezar" }, ir("Reportar en casa o edificio", "edif", "principal"), ir("Reportar en la calle", "vial")),
+          h("p", {}, h("a", { href: "#constructora" }, "¿Eres constructora? Regístrala aquí"))))),
+    h("section", { class: "charla-siv" }, siv(),
+      dice("Hola, soy Siv. ¿Viste algo raro en tu casa o en tu calle?", 0),
+      dice("Sí, una grieta en la sala.", 1, true),
+      dice("Tómale una foto. La guardo con folio y fecha para ver si crece.", 2),
+      dice("¿Me dices si es peligrosa?", 3, true),
+      dice("Eso solo lo sabe un ingeniero. Te ayudo a pedirle la revisión; si hay peligro, sal y llama al 911.", 4)),
+    h("section", { class: "recorrido" }, h("div", { class: "marco-recorrido" },
+      h("h2", {}, "La historia de una grieta"),
+      h("div", { class: "ventana", tabindex: "0", "aria-label": "Cuatro etapas de un daño" },
+        h("ol", { class: "pista" }, ETAPAS_PORTADA.map(([t, d, svg]) => h("li", {}, dibujo(svg), h("h3", {}, t), h("p", {}, d))))),
+      h("div", { class: "regla" }, h("i", { class: "hecho" })))),
+    h("section", { class: "perfiles" },
+      h("h2", {}, "Para quién es"),
+      perfil("casa", "Para tu casa", "Cada daño con su foto, y tú decides a quién llamar.",
+        ["Mide si una grieta crece", "Pide cotización sin dar tu teléfono hasta que acepten", "Imprime la hoja o guárdala en PDF"], ir("Revisar mi casa", "edif", "principal")),
+      perfil("obra", "Para constructoras", "Las solicitudes de tu zona, ordenadas por urgencia.",
+        ["Cotiza desde el mismo registro", "Lleva tus obras y la foto del después", "Da acceso a tus supervisores"], enlace("Registrar constructora", "constructora", "principal")),
+      perfil("calle", "Para tu calle", "Junta el reporte y llévalo a tu municipio.",
+        ["La foto sugiere el tipo de daño y puede equivocarse", "Súmate a un reporte que ya existe", "Imprime la hoja con folio"], ir("Reportar en la calle", "vial", "principal"))),
+    h("section", { class: "registrables" }, h("h2", {}, "Qué puedes registrar"), cinta("edif"), cinta("vial")),
+    h("section", { class: "dudas" }, h("h2", {}, "Preguntas frecuentes"), h("div", {},
       duda("¿SIVIA me dice si mi casa es segura?", "No. Te ayuda a registrar y dar seguimiento. Solo un ingeniero puede dictaminar una construcción. En una emergencia llama al 911."),
       duda("¿Quién ve mis fotos?", "Tú y la constructora que elijas. Tu teléfono y dirección se muestran solo cuando acepta tu solicitud."),
       duda("¿Cómo sé que la constructora es de fiar?", "Un administrador revisa sus datos antes de que aparezca. Aun así, pide factura y referencias antes de contratar."),
-      duda("¿SIVIA arregla la calle?", "No. La calle pública la repara la autoridad: SIVIA te da la hoja con folio para entregarla.")),
-    h("section", { class: "bloque banda" }, h("h2", {}, "¿Viste algo raro? Regístralo hoy."), enlace("Crear mi cuenta", "acceso")));
-  montar(escena);
+      duda("¿SIVIA arregla la calle?", "No. La calle pública la repara la autoridad: SIVIA te da la hoja con folio para entregarla."))),
+    h("section", { class: "banda cierre" }, h("h2", {}, "¿Viste algo raro? Regístralo hoy."), enlace("Crear mi cuenta", "acceso")));
+  pon(vista, raiz);
+  animarPortada(raiz);
 }
 
 async function entrar(datos, ruta) {
@@ -428,9 +458,16 @@ async function registros(titulo, filtro, vacio) {
   };
   cat.onchange = pintarFilas;
   pintarFilas();
+  const orbita = yo.rol === "particular" && danos.length ? h("div", { class: "orbita", "data-t": "orbita" }) : null;
   pon(vista,
     h("div", { class: "banda", "data-t": "foto" }, h("div", {}, h("h2", {}, "¿Viste algo raro?"), "Tómale foto; son tres pasos."), h("a", { class: "boton", href: "#reportar" }, "📷 Tomar foto")),
+    orbita,
     h("div", { class: "fila entre" }, h("h2", {}, titulo), h("div", {}, cat)), caja);
+  if (orbita) montarOrbita(orbita, danos.slice(0, 8).map(d => ({
+    titulo: d.dano, sub: `${d.folio} · ${PASOS[d.paso]}`, foto: `/archivos/${d.foto}`,
+    avance: ((d.paso === "entregado" ? 2 : ETAPAS.indexOf(d.paso)) + 1) / ETAPAS.length,
+    abrir: () => detalle(d, recargar),
+  })));
 }
 
 const COLUMNAS = [["Por responder", ["solicitado"]], ["En cotización", ["aceptado", "cotizado"]], ["En obra", ["contratado"]], ["Atendidas", ["atendido", "cerrado"]]];

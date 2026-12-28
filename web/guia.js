@@ -4,9 +4,10 @@ let rolActual = () => "visitante", paso = null;
 
 const AYUDA = ["", "#abre", "¿Dudas?", "Pregúntale a Siv; te lleva a cada función."];
 const TOUR = {
-  visitante: [["inicio", "[data-t=escena]", "Mira dónde fallan", "Cada punto de color es un daño de ejemplo. Gira la escena y tócalo."],
+  visitante: [["inicio", "[data-t=escena]", "Recorre el túnel", "Baja despacio: cada tramo te muestra algo que puedes registrar."],
     ["inicio", "[data-t=empezar]", "Empieza aquí", "Puedes probar la cámara sin cuenta; para guardar, crea una."], AYUDA],
   particular: [["mias", "[data-t=foto]", "Toma la foto", "Desde aquí reportas: foto, qué ves y dónde."],
+    ["mias", "[data-t=orbita]", "Tus revisiones en órbita", "Pasa el cursor para detenerlas, arrástralas para girar y toca una para abrirla."],
     ["mias", "[data-t=lista]", "Sigue el avance", "Cada tarjeta muestra en qué va. Ábrela para medir grietas, pedir revisión o imprimir."],
     ["reportar", "[data-t=visor]", "Cámara o galería", "En calle, SIVIA sugiere el daño. En casa o edificio lo eliges tú."],
     ["", '#menu a[href="#planos"]', "Tus planos", "Sube un plano y señala dónde está cada falla."], AYUDA],

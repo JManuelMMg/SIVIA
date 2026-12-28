@@ -553,7 +553,7 @@ def test_http_tope_de_cuentas_nuevas_por_persona(url):
 
 
 def test_http_sirve_los_modulos_de_la_pagina(url):
-    for ruta in ("/app.js", "/escena.js", "/guia.js"):
+    for ruta in ("/app.js", "/orbita.js", "/guia.js", "/portada.js"):
         c, _, h = http(url + ruta)
         assert c == 200 and h["Content-Type"].startswith("text/javascript")
 
