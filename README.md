@@ -12,6 +12,8 @@ SIVIA es una ayuda para detectar y dar seguimiento. **No dictamina la seguridad 
 | Supervisor | Atender solicitudes, cotizar, registrar obras y fotos del después |
 | Dueño de constructora | Lo del supervisor, más resumen, equipo, datos de la empresa y bitácora |
 
+Incluye un tutorial paso a paso y un asistente («Siv») que responde con textos preparados; no usa IA.
+
 ## Arrancar
 
     pip install -r requirements.txt

@@ -552,6 +552,12 @@ def test_http_tope_de_cuentas_nuevas_por_persona(url):
     assert codigos == [200] * 5 + [429]
 
 
+def test_http_sirve_los_modulos_de_la_pagina(url):
+    for ruta in ("/app.js", "/escena.js", "/guia.js"):
+        c, _, h = http(url + ruta)
+        assert c == 200 and h["Content-Type"].startswith("text/javascript")
+
+
 def test_publicada_exige_servidor_de_correo(monkeypatch):
     monkeypatch.delenv("SMTP_HOST", raising=False)
     with pytest.raises(SystemExit):

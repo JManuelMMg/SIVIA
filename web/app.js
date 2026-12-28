@@ -1,5 +1,6 @@
 // Pantallas de SIVIA. Todo el texto entra con textContent; los permisos los decide el servidor.
 import { montar } from "/escena.js";
+import { cerrarTutorial, iniciarGuia, tutorialSiEsNuevo } from "/guia.js";
 
 const $ = s => document.querySelector(s);
 const vista = $("#vista"), dialogo = $("#dialogo");
@@ -25,7 +26,7 @@ const lista = (nombre, pares, props = {}) => h("select", { name: nombre, ...prop
 const nivel = u => h("span", { class: `nivel ${u}` }, { urgente: "Urgente", pronto: "Pronto", espera: "Puede esperar" }[u]);
 const pesos = n => Number(n).toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
 const empresa = () => yo && (yo.rol === "supervisor" || yo.rol === "dueno");
-const primera = () => ({ particular: "reportar", supervisor: "solicitudes", dueno: "resumen", admin: "aprobar" })[yo.rol];
+const primera = () => ({ particular: "mias", supervisor: "solicitudes", dueno: "resumen", admin: "aprobar" })[yo.rol];
 
 let reloj;
 function avisar(t) {
@@ -77,19 +78,40 @@ function apagarCamara() {
 
 // ---------- portada y cuentas ----------
 function inicio() {
-  const escena = h("div", { class: "escena", "aria-label": "Edificio y calle con daños señalados" });
-  const puerta = (titulo, texto, cat, clase) => h("button", { type: "button", class: `puerta ${clase}`, onclick: () => { inicioCat = cat; location.hash = "reportar"; } }, h("b", {}, titulo), h("span", {}, texto));
-  pon(vista, 
+  const escena = h("div", { class: "escena", "data-t": "escena", "aria-label": "Ejemplo de edificios y calle con daños señalados" });
+  const ir = (texto, cat, clase) => boton(texto, () => { inicioCat = cat; location.hash = "reportar"; }, clase);
+  const enlace = (texto, ruta, clase = "") => h("a", { href: `#${ruta}`, class: `boton ${clase}` }, texto);
+  const bloque = (titulo, ...hijos) => h("section", { class: "bloque" }, h("h2", {}, titulo), ...hijos);
+  const tarjeta = (titulo, puntos, accion) => h("article", { class: "caja tarjeta" }, h("h3", {}, titulo), h("ul", {}, puntos.map(p => h("li", {}, p))), accion);
+  const chips = cat => h("p", { class: "chips" }, Object.entries(DANOS).filter(([, d]) => d[1] === cat).map(([n]) => h("span", {}, n)));
+  const duda = (pregunta, respuesta) => h("details", {}, h("summary", {}, pregunta), h("p", {}, respuesta));
+
+  pon(vista,
     h("section", { class: "heroe" },
       h("div", {},
-        h("h1", {}, "Detecta el daño a tiempo y dale seguimiento"),
-        h("p", { class: "gris" }, "Toma una foto de tu casa, tu obra o tu calle. Guarda el registro, pide ayuda a una constructora verificada y sigue el avance."),
-        h("h3", {}, "¿Qué quieres reportar?"),
-        h("div", { class: "rej" }, puerta("Casa o edificio", "Grietas, óxido, fierro expuesto", "edif", "principal"), puerta("Calle", "Baches, coladeras, árboles", "vial", ""))),
+        h("p", { class: "antetitulo" }, "Casa · Obra · Vialidad"),
+        h("h1", {}, "Ve el daño antes de que crezca"),
+        h("p", { class: "gris" }, "Toma una foto de tu casa, tu obra o tu calle. Guarda el registro, pide ayuda a una constructora revisada y síguelo hasta que quede reparado."),
+        h("p", { class: "fila", "data-t": "empezar" }, ir("Reportar en casa o edificio", "edif", "principal"), ir("Reportar en la calle", "vial")),
+        h("p", {}, h("a", { href: "#constructora" }, "¿Eres constructora? Regístrala aquí"))),
       escena),
-    h("ol", { class: "pasos" },
-      [["Toma la foto", "Con la cámara o desde tu galería."], ["Di dónde está", "Estado, municipio y una referencia."], ["Atiéndelo", "Pide cotización o entrega la hoja en tu municipio."]]
-        .map(([t, d]) => h("li", {}, h("h3", {}, t), h("p", { class: "gris" }, d)))));
+    bloque("Así funciona", h("ol", { class: "pasos" },
+      [["Toma la foto", "Con la cámara o desde tu galería."], ["Di qué ves y dónde", "Eliges el daño, el municipio y una referencia."],
+        ["Atiéndelo", "Pide cotización a una constructora o entrega la hoja en tu municipio."], ["Síguelo", "Mira cada etapa y la foto del después."]]
+        .map(([t, d]) => h("li", {}, h("h3", {}, t), h("p", { class: "gris" }, d))))),
+    bloque("Para quién es", h("div", { class: "rej" },
+      tarjeta("Para tu casa", ["Guarda cada daño con su foto y folio", "Mide si una grieta crece", "Pide cotización sin dar tu teléfono hasta que acepten", "Imprime la hoja o guárdala en PDF"], ir("Empezar", "edif", "principal")),
+      tarjeta("Para constructoras", ["Recibe solicitudes de tu zona", "Ordénalas por urgencia y cotiza", "Lleva tus obras y la foto del después", "Da acceso a tus supervisores"], enlace("Registrar constructora", "constructora", "principal")),
+      tarjeta("Para tu calle", ["Reporta baches, coladeras y árboles en riesgo", "La foto sugiere el tipo de daño", "Súmate a un reporte que ya existe", "Lleva la hoja a tu municipio"], ir("Reportar en la calle", "vial", "principal")))),
+    bloque("Qué puedes registrar", h("div", { class: "rej" },
+      h("div", {}, h("h3", {}, "Casa o edificio"), chips("edif"), h("p", { class: "gris" }, "Aquí el daño lo eliges tú.")),
+      h("div", {}, h("h3", {}, "Calle"), chips("vial"), h("p", { class: "gris" }, "Aquí SIVIA sugiere algunos a partir de la foto y puede equivocarse.")))),
+    bloque("Preguntas frecuentes",
+      duda("¿SIVIA me dice si mi casa es segura?", "No. Te ayuda a registrar y dar seguimiento. Solo un ingeniero puede dictaminar una construcción. En una emergencia llama al 911."),
+      duda("¿Quién ve mis fotos?", "Tú y la constructora que elijas. Tu teléfono y dirección se muestran solo cuando acepta tu solicitud."),
+      duda("¿Cómo sé que la constructora es de fiar?", "Un administrador revisa sus datos antes de que aparezca. Aun así, pide factura y referencias antes de contratar."),
+      duda("¿SIVIA arregla la calle?", "No. La calle pública la repara la autoridad: SIVIA te da la hoja con folio para entregarla.")),
+    h("section", { class: "bloque banda" }, h("h2", {}, "¿Viste algo raro? Regístralo hoy."), enlace("Crear mi cuenta", "acceso")));
   montar(escena);
 }
 
@@ -252,6 +274,13 @@ async function reportar() {
   dano.onchange = municipio.onchange = estado.onchange = revisarRepetido;
   cat.onchange = () => { inicioCat = cat.value; llenaDanos(); repetido.replaceChildren(); analizar(); };
 
+  const marcas3 = ["1 · Foto", "2 · Qué ves", "3 · Dónde"].map(t => h("b", {}, t));
+  const avance = () => { const va = !foto ? 0 : !dano.value ? 1 : 2; marcas3.forEach((m, i) => m.classList.toggle("on", i === va)); };
+  visor.setAttribute("data-t", "visor");
+  avance();
+  dano.addEventListener("change", avance);
+  cat.addEventListener("change", avance);
+  imagen.addEventListener("load", () => setTimeout(avance, 800));
   let datosFormulario;
   if (!yo) datosFormulario = h("p", {}, "Para guardar el registro y darle seguimiento, ", h("a", { href: "#acceso" }, "entra o crea tu cuenta"), ".");
   else if (empresa() && !obras.length) datosFormulario = h("p", {}, "Primero ", h("a", { href: "#obras" }, "crea una obra"), " para guardar daños en ella.");
@@ -268,7 +297,7 @@ async function reportar() {
       location.hash = empresa() ? "obras" : "mias";
     });
   }
-  pon(vista, h("h2", {}, "Reportar un daño"), h("div", { class: "rej" },
+  pon(vista, h("h2", {}, "Reportar un daño"), h("div", { class: "pasos3" }, marcas3), h("div", { class: "rej" },
     h("section", {}, visor, h("p", { class: "fila" }, encender, h("label", { class: "boton" }, "Subir foto", Object.assign(archivo, { hidden: true }))), sugerencia),
     h("section", { class: "caja" }, campo("Es en", cat), campo("Qué ves", dano), datosFormulario)));
 }
@@ -377,15 +406,41 @@ async function pedir(d, recargar) {
   }), cerrar);
 }
 
+const ETAPAS = ["guardado", "solicitado", "aceptado", "cotizado", "contratado", "atendido", "cerrado"];
+function tarjeta(d, recargar) {
+  const va = d.paso === "entregado" ? 2 : ETAPAS.indexOf(d.paso);
+  return h("article", { class: "caja tarjeta entra" },
+    h("img", { class: "foto", src: `/archivos/${d.foto}`, alt: "" }), nivel(d.urgencia),
+    h("h3", {}, d.dano), h("div", { class: "gris" }, `${d.folio} · ${d.donde || d.municipio}`),
+    h("div", { class: "avance" }, h("i", { style: `width:${Math.round((va + 1) / ETAPAS.length * 100)}%` })),
+    h("p", { class: "gris" }, `${PASOS[d.paso]}${d.testigos > 1 ? ` · ${d.testigos} personas` : ""}`),
+    boton("Ver detalle", () => detalle(d, recargar)));
+}
+
 async function registros(titulo, filtro, vacio) {
   const danos = (await api("/api/danos")).filter(filtro);
   const recargar = () => registros(titulo, filtro, vacio);
-  const caja = h("div");
+  const caja = h("div", { "data-t": "lista" });
   const cat = lista("categoria", [["", "Todo"], ["edif", "Edificación"], ["vial", "Vialidad"]], { "aria-label": "Filtrar" });
-  const pintarFilas = () => caja.replaceChildren(listado(danos.filter(d => !cat.value || d.categoria === cat.value).map(d => fila(d, recargar)), vacio));
+  const pintarFilas = () => {
+    const ver = danos.filter(d => !cat.value || d.categoria === cat.value);
+    pon(caja, ver.length ? h("div", { class: "rej" }, ver.map(d => tarjeta(d, recargar))) : h("p", { class: "caja gris" }, vacio));
+  };
   cat.onchange = pintarFilas;
   pintarFilas();
-  pon(vista, h("div", { class: "fila entre" }, h("h2", {}, titulo), h("div", {}, cat)), caja);
+  pon(vista,
+    h("div", { class: "banda", "data-t": "foto" }, h("div", {}, h("h2", {}, "¿Viste algo raro?"), "Tómale foto; son tres pasos."), h("a", { class: "boton", href: "#reportar" }, "📷 Tomar foto")),
+    h("div", { class: "fila entre" }, h("h2", {}, titulo), h("div", {}, cat)), caja);
+}
+
+const COLUMNAS = [["Por responder", ["solicitado"]], ["En cotización", ["aceptado", "cotizado"]], ["En obra", ["contratado"]], ["Atendidas", ["atendido", "cerrado"]]];
+async function solicitudes() {
+  const danos = (await api("/api/danos")).filter(d => !d.obra_id);
+  pon(vista, h("h2", {}, "Solicitudes"), h("div", { class: "tablero", "data-t": "tablero" }, COLUMNAS.map(([titulo, pasos]) => {
+    const suyas = danos.filter(d => pasos.includes(d.paso));
+    return h("div", { class: "columna" }, h("h3", {}, `${titulo} · ${suyas.length}`), suyas.map(d => h("div", { class: "caja entra" },
+      nivel(d.urgencia), h("h3", {}, d.dano), h("p", { class: "gris" }, `${d.folio} · ${d.donde || d.municipio}`), boton("Ver detalle", () => detalle(d, solicitudes)))));
+  })));
 }
 
 // ---------- constructora ----------
@@ -400,13 +455,21 @@ async function obras() {
       h("p", {}, h("a", { href: "#reportar" }, "Registrar un daño en una obra")))));
 }
 
+function grafica(d) {
+  const grupos = [["Guardados", ["guardado", "entregado"]], ...COLUMNAS];
+  const cuantos = grupos.map(([, pasos]) => d.filter(x => pasos.includes(x.paso)).length), tope = Math.max(1, ...cuantos);
+  return h("div", { class: "caja bloque", "data-t": "grafica" }, h("h3", {}, "Registros por etapa"),
+    h("div", { class: "graf" }, grupos.map(([t], i) => h("div", {}, h("b", {}, String(cuantos[i])), h("i", { style: `height:${cuantos[i] / tope * 120}px` }), t))));
+}
+
 async function resumen() {
   const [d, o] = await Promise.all([api("/api/danos"), api("/api/obras")]);
   const abiertos = d.filter(x => !["atendido", "cerrado"].includes(x.paso));
   const cifra = (n, t) => h("div", { class: "caja cifra entra" }, h("b", {}, String(n)), t);
   pon(vista, h("h2", {}, yo.empresa.nombre),
     yo.empresa.verificada ? null : h("p", { class: "caja error" }, "Tu empresa está en revisión: todavía no aparece para los clientes."),
-    h("div", { class: "rej" }, cifra(d.filter(x => x.paso === "solicitado").length, "solicitudes por responder"), cifra(abiertos.filter(x => x.urgencia === "urgente").length, "urgentes abiertos"), cifra(o.length, "obras"), cifra(d.length - abiertos.length, "daños atendidos")),
+    h("div", { class: "rej", "data-t": "cifras" }, cifra(d.filter(x => x.paso === "solicitado").length, "solicitudes por responder"), cifra(abiertos.filter(x => x.urgencia === "urgente").length, "urgentes abiertos"), cifra(o.length, "obras"), cifra(d.length - abiertos.length, "daños atendidos")),
+    grafica(d),
     h("h3", {}, "Lo urgente"), listado(abiertos.filter(x => x.urgencia === "urgente").map(x => fila(x, resumen)), "Nada urgente."));
 }
 
@@ -444,7 +507,7 @@ async function aprobar() {
     }, e.verificada ? "" : "principal"));
   pon(vista, h("h2", {}, "Constructoras"),
     h("p", { class: "gris" }, "Antes de aprobar, revisa la constancia fiscal y llama al teléfono."),
-    listado(empresas.map(fila), "Todavía no se registra ninguna constructora."));
+    h("div", { "data-t": "aprobar" }, listado(empresas.map(fila), "Todavía no se registra ninguna constructora.")));
 }
 
 // ---------- planos ----------
@@ -488,7 +551,7 @@ async function planos(elegido) {
     const grueso = Math.max(3, c.width / 250);
     [...marcas, trazo].filter(Boolean).forEach((m, i) => {
       const p = m.p.map(([x, y]) => [x * c.width, y * c.height]), [a, b] = [p[0], p.at(-1)];
-      g.strokeStyle = g.fillStyle = { urgente: "#b42318", pronto: "#b06a00", espera: "#1f6f6a" }[DANOS[m.dano][0]];
+      g.strokeStyle = g.fillStyle = { urgente: "#9f1d1d", pronto: "#7a5a06", espera: "#2f5d4a" }[DANOS[m.dano][0]];
       g.lineWidth = grueso; g.lineCap = "round"; g.beginPath();
       if (m.t === "circulo") g.ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2 + 4, Math.abs(b[1] - a[1]) / 2 + 4, 0, 0, 7);
       else if (m.t === "punto") g.arc(a[0], a[1], grueso * 2.5, 0, 7);
@@ -533,13 +596,12 @@ async function planos(elegido) {
 }
 
 // ---------- navegación ----------
-const solicitudes = () => registros("Solicitudes", d => !d.obra_id, "No tienes solicitudes.");
 const mias = () => registros("Mis revisiones", () => true, "Todavía no guardas ningún daño.");
 const PANTALLAS = { aprobar, inicio, acceso, recuperar, privacidad, constructora, reportar, mias, planos, solicitudes, obras, resumen, equipo, empresa: datosEmpresa };
 const MENUS = {
   admin: [["aprobar", "Constructoras"]],
   visitante: [["inicio", "Inicio"], ["reportar", "Cámara"], ["constructora", "Soy constructora"]],
-  particular: [["reportar", "Reportar"], ["mias", "Mis revisiones"], ["planos", "Mis planos"]],
+  particular: [["mias", "Mis revisiones"], ["reportar", "Reportar"], ["planos", "Mis planos"]],
   supervisor: [["solicitudes", "Solicitudes"], ["obras", "Obras"], ["planos", "Planos"], ["reportar", "Cámara"]],
   dueno: [["resumen", "Resumen"], ["solicitudes", "Solicitudes"], ["obras", "Obras"], ["planos", "Planos"], ["reportar", "Cámara"], ["equipo", "Equipo"], ["empresa", "Empresa"]],
 };
@@ -553,13 +615,16 @@ async function pintar() {
   if (!permitidas.includes(ruta)) ruta = menu[0][0];
   $("#menu").replaceChildren(...menu.map(([r, t]) => h("a", { href: `#${r}`, class: r === ruta ? "on" : "" }, t)));
   $("#cuenta").replaceChildren(yo
-    ? h("div", { class: "fila" }, h("span", { class: "gris" }, yo.nombre), boton("Salir", async () => { await api("/api/salir", {}); yo = null; location.hash = "inicio"; pintar(); }))
+    ? h("div", { class: "fila" }, h("span", { class: "gris" }, yo.nombre), boton("Salir", async () => { await api("/api/salir", {}); cerrarTutorial(); document.querySelector("#charla").replaceChildren(); document.querySelector("#chat").hidden = true; yo = null; location.hash = "inicio"; pintar(); }))
     : h("a", { class: "boton principal", href: "#acceso" }, "Entrar"));
-  try { await (yo && !yo.correo_ok && ruta !== "privacidad" ? confirmar : PANTALLAS[ruta])(); }
-  catch (e) { pon(vista, h("p", { class: "caja error" }, e.message)); }
+  try {
+    await (yo && !yo.correo_ok && ruta !== "privacidad" ? confirmar : PANTALLAS[ruta])();
+    if (yo?.correo_ok) tutorialSiEsNuevo();
+  } catch (e) { pon(vista, h("p", { class: "caja error" }, e.message)); }
 }
 
 addEventListener("hashchange", pintar);
+iniciarGuia(() => yo?.correo_ok ? yo.rol : "visitante");
 const primero = await api("/api/yo");
 ({ usuario: yo, estados: ESTADOS, danos: DANOS, aviso: AVISO } = primero);
 pintar();

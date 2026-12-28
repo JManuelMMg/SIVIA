@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SIVIA · Revisa tu casa, tu obra y tu calle</title>
+<meta name="theme-color" content="#2c3034">
 <link rel="icon" href="/icono.png">
 <link rel="stylesheet" href="/estilo.css">
 </head>
@@ -11,6 +12,7 @@
 <header><div class="ancho barra">
   <a class="marca" href="#inicio"><img src="/icono.png" alt="">SIVIA</a>
   <nav id="menu" aria-label="Secciones"></nav>
+  <button type="button" id="tutorial">▶ Tutorial</button>
   <div id="cuenta"></div>
 </div></header>
 <main class="ancho" id="vista"></main>
@@ -18,6 +20,15 @@
 <dialog id="dialogo"></dialog>
 <div id="aviso" role="status"></div>
 <div id="hoja"></div>
+<div id="foco" hidden></div>
+<div id="globo" role="dialog" aria-live="polite" hidden></div>
+<button type="button" id="abre" class="principal">💬 Ayuda</button>
+<div id="chat" role="dialog" aria-label="Asistente" hidden>
+  <h3>Siv · ayuda de la plataforma</h3>
+  <div id="charla" aria-live="polite"></div>
+  <div id="chips"></div>
+  <form id="pregunta"><input aria-label="Escribe tu duda" placeholder="Escribe tu duda…" maxlength="200"><button class="principal">Enviar</button></form>
+</div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>
