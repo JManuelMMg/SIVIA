@@ -19,8 +19,9 @@ SIVIA es una ayuda para detectar y dar seguimiento. **No dictamina la seguridad 
 
 Con un archivo `.env` (ver `.env.example`) usa PostgreSQL y un bucket S3. Sin él, SQLite y disco.
 
-Las constructoras no aparecen para los clientes hasta que las apruebes: `python verificar.py` las lista y
-`python verificar.py 1` aprueba la 1.
+Las constructoras no aparecen para los clientes hasta que alguien las apruebe. Para tener un **administrador** que lo
+haga desde la página: crea una cuenta normal, confirma su correo y ejecuta `python admin.py correo@ejemplo.com`.
+El administrador no ve registros, fotos ni planos de nadie. (`python verificar.py` sigue sirviendo por consola.)
 
 ## Probar con datos de ejemplo (solo local)
 

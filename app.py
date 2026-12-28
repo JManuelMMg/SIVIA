@@ -155,7 +155,7 @@ class Manejador(BaseHTTPRequestHandler):
             n = p.repetidos(u, q.get("dano"), q.get("estado"), q.get("municipio", ""))
             return self._enviar(200, {"personas": n})
         listas = {"/api/danos": p.lista_danos, "/api/planos": p.lista_planos, "/api/obras": p.lista_obras,
-                  "/api/equipo": p.equipo, "/api/bitacora": p.bitacora}
+                  "/api/equipo": p.equipo, "/api/bitacora": p.bitacora, "/api/admin/empresas": p.empresas_admin}
         if ruta in listas:
             return self._enviar(200, listas[ruta](u))
         self._enviar(404, {"error": "No existe."})
@@ -208,6 +208,9 @@ class Manejador(BaseHTTPRequestHandler):
             return self._enviar(200, p.marcar_plano(u, int(m.group(1)), x.get("marcas")))
         if m := re.fullmatch(r"/api/equipo/(\d+)", ruta):
             p.activar_personal(u, int(m.group(1)), x.get("activo"))
+            return self._enviar(200, {})
+        if m := re.fullmatch(r"/api/admin/empresas/(\d+)", ruta):
+            p.verificar_admin(u, int(m.group(1)), x.get("verificada"))
             return self._enviar(200, {})
         if ruta == "/api/danos":
             return self._enviar(200, p.guardar_dano(u, x))

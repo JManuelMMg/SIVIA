@@ -626,3 +626,64 @@ def test_en_render_el_limite_usa_la_direccion_del_visitante(tmp_path, monkeypatc
     assert m._quien() == con_cf
     m.headers = {"CF-Connecting-IP": "203.0.113.6", "X-Forwarded-For": "2.2.2.2, 10.0.0.8"}
     assert m._quien() != con_cf
+
+
+# --- administrador ---
+def admin(p):
+    persona(p, "Adm", "adm@ejemplo.test")
+    return p.hacer_admin("ADM@ejemplo.test")
+
+
+def test_solo_una_cuenta_confirmada_puede_ser_administradora(p):
+    with pytest.raises(Error):
+        p.hacer_admin("nadie@ejemplo.test")
+    p.registrar("B", "b@ejemplo.test", CLAVE, acepta_aviso=True)
+    with pytest.raises(Error):
+        p.hacer_admin("b@ejemplo.test")
+    assert admin(p)["rol"] == "admin"
+
+
+def test_quien_ya_tiene_registros_o_empresa_no_se_convierte(p, ana):
+    dano(p, ana)
+    with pytest.raises(Error):
+        p.hacer_admin("ana@ejemplo.test")
+    d = constructora(p)
+    with pytest.raises(Error):
+        p.hacer_admin(d["correo"])
+
+
+def test_el_administrador_aprueba_y_suspende_constructoras(p, ana):
+    d = constructora(p, verificar=False)
+    a = admin(p)
+    [e] = p.empresas_admin(a)
+    assert e["correo"] == "dueno1@ejemplo.test" and not e["verificada"]
+    p.verificar_admin(a, e["id"], True)
+    assert p.constructoras("Jalisco", "Zapopan")[0]["id"] == d["empresa_id"]
+    p.verificar_admin(a, e["id"], False)
+    assert p.constructoras("Jalisco", "Zapopan") == []
+    assert any("Adm" == x["usuario"] for x in p.bitacora(p.usuario(d["id"])))
+    with pytest.raises(Error):
+        p.verificar_admin(a, 999, True)
+
+
+def test_nadie_mas_administra_y_el_administrador_no_ve_lo_privado(p, ana):
+    registro = dano(p, ana)
+    d = constructora(p)
+    a = admin(p)
+    for otro in (ana, d, None):
+        with pytest.raises(Error):
+            p.empresas_admin(otro)
+    with pytest.raises(Error):
+        p.verificar_admin(d, d["empresa_id"], True)
+    assert p.lista_danos(a) == [] and p.lista_planos(a) == []
+    assert not p.puede_ver_archivo(a, registro["foto"])
+    for prohibido in (lambda: dano(p, a), lambda: p.guardar_plano(a, {"nombre": "x", "imagen": foto()})):
+        with pytest.raises(Error) as e:
+            prohibido()
+        assert e.value.codigo == 403
+
+
+def test_http_panel_de_administrador(url):
+    cookie = cuenta_web(url)
+    assert http(f"{url}/api/admin/empresas", cookie=cookie)[0] == 403
+    assert http(f"{url}/api/admin/empresas")[0] == 401

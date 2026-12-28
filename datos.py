@@ -342,6 +342,8 @@ class Plataforma:
 
     # ---------- daños ----------
     def _visibles(self, u):
+        if u["rol"] == "admin":
+            return []          # administra empresas; no ve los registros de nadie
         if u["rol"] == "particular":
             return self._q("SELECT * FROM danos WHERE autor_id=?", u["id"])
         return self._q("SELECT * FROM danos WHERE empresa_id=? OR constructora_id=?", u["empresa_id"], u["empresa_id"])
@@ -386,7 +388,7 @@ class Plataforma:
         return self._presenta_varios(u, orden)
 
     def guardar_dano(self, u, x):
-        self._sesion_requerida(u)
+        self._sesion_requerida(u, "particular", *EMPRESA)
         tipo = x.get("dano")
         if tipo not in DANOS:
             raise Error("Elige qué ves.")
@@ -572,9 +574,38 @@ class Plataforma:
         return self._q("SELECT fecha,usuario,accion FROM bitacora WHERE empresa_id=? ORDER BY id DESC LIMIT 100",
                        u["empresa_id"])
 
+    # ---------- administrador de SIVIA ----------
+    def hacer_admin(self, correo):
+        """Solo desde admin.py (quien tiene la base). La cuenta no debe tener nada suyo que quedaría oculto."""
+        u = self._uno("SELECT id,rol,correo_ok,empresa_id FROM usuarios WHERE correo=?", str(correo).strip().lower())
+        if not u:
+            raise Error("No hay cuenta con ese correo: créala primero en la página.", 404)
+        if not u["correo_ok"]:
+            raise Error("Esa cuenta aún no confirma su correo.")
+        ocupada = u["empresa_id"] or self._uno("SELECT 1 FROM danos WHERE autor_id=?", u["id"]) \
+            or self._uno("SELECT 1 FROM planos WHERE autor_id=?", u["id"])
+        if ocupada:
+            raise Error("Esa cuenta ya tiene empresa, registros o planos. Usa otra cuenta para administrar.")
+        self._cambia("usuarios", u["id"], rol="admin")
+        return self.usuario(u["id"])
+
+    def empresas_admin(self, u):
+        self._sesion_requerida(u, "admin")
+        return self._q("SELECT e.*, u.correo, u.nombre AS dueno FROM empresas e JOIN usuarios u "
+                       "ON u.empresa_id=e.id AND u.rol='dueno' ORDER BY e.verificada, e.id DESC")
+
+    def verificar_admin(self, u, empresa_id, valor):
+        self._sesion_requerida(u, "admin")
+        if not self._uno("SELECT 1 FROM empresas WHERE id=?", empresa_id):
+            raise Error("No existe esa empresa.", 404)
+        self.verificar(empresa_id, bool(valor))
+        self._anota(empresa_id, u, "aprobó la empresa" if valor else "suspendió la empresa")
+
     # ---------- planos ----------
     def lista_planos(self, u):
         self._sesion_requerida(u)
+        if u["rol"] == "admin":
+            return []
         if u["rol"] == "particular":
             filas = self._q("SELECT * FROM planos WHERE autor_id=? ORDER BY id DESC", u["id"])
         else:   # los de la empresa y los adjuntos a solicitudes que tiene abiertas
@@ -585,7 +616,7 @@ class Plataforma:
                 for p in filas]
 
     def guardar_plano(self, u, x):
-        self._sesion_requerida(u)
+        self._sesion_requerida(u, "particular", *EMPRESA)
         self.limitar(f"subida:{u['id']}", SUBIDAS_AL_DIA, 86400)
         rid = self._nuevo("planos", autor_id=u["id"], empresa_id=u["empresa_id"],
                           nombre=_texto(x.get("nombre"), "el nombre del plano"), archivo=self._imagen(x.get("imagen")))

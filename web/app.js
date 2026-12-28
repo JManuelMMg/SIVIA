@@ -24,7 +24,8 @@ const entrada = (nombre, props = {}) => h("input", { name: nombre, ...props });
 const lista = (nombre, pares, props = {}) => h("select", { name: nombre, ...props }, pares.map(([v, t]) => h("option", { value: v }, t)));
 const nivel = u => h("span", { class: `nivel ${u}` }, { urgente: "Urgente", pronto: "Pronto", espera: "Puede esperar" }[u]);
 const pesos = n => Number(n).toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
-const empresa = () => yo && yo.rol !== "particular";
+const empresa = () => yo && (yo.rol === "supervisor" || yo.rol === "dueno");
+const primera = () => ({ particular: "reportar", supervisor: "solicitudes", dueno: "resumen", admin: "aprobar" })[yo.rol];
 
 let reloj;
 function avisar(t) {
@@ -94,7 +95,7 @@ function inicio() {
 
 async function entrar(datos, ruta) {
   yo = await api(ruta, datos);
-  location.hash = yo.rol === "particular" ? "reportar" : yo.rol === "dueno" ? "resumen" : "solicitudes";
+  location.hash = primera();
   pintar();
 }
 
@@ -127,7 +128,7 @@ function confirmar() {
     formulario([campo("Código", entrada("codigo", { required: "", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6" }))], "Confirmar", async d => {
       yo = await api("/api/confirmar", d);
       avisar("Correo confirmado.");
-      location.hash = yo.rol === "particular" ? "reportar" : yo.rol === "dueno" ? "resumen" : "solicitudes";
+      location.hash = primera();
       pintar();
     }),
     h("p", {}, boton("Enviar otro código", async () => {
@@ -429,6 +430,23 @@ async function datosEmpresa() {
     h("section", { class: "caja" }, h("h3", {}, "Bitácora"), h("table", {}, b.map(x => h("tr", {}, h("td", {}, x.fecha.replace("T", " ")), h("td", {}, x.usuario), h("td", {}, x.accion)))))));
 }
 
+// ---------- administrador ----------
+async function aprobar() {
+  const empresas = await api("/api/admin/empresas");
+  const fila = e => h("div", { class: "item" },
+    h("span", { class: "texto" }, h("b", {}, e.nombre), h("br"),
+      h("span", { class: "gris" }, `${e.estado}: ${e.municipios} · tel. ${e.telefono}`), h("br"),
+      h("span", { class: "gris" }, `${e.dueno} · ${e.correo}`)),
+    h("span", { class: `nivel ${e.verificada ? "espera" : "pronto"}` }, e.verificada ? "Aprobada" : "Por revisar"),
+    boton(e.verificada ? "Suspender" : "Aprobar", async () => {
+      try { await api(`/api/admin/empresas/${e.id}`, { verificada: !e.verificada }); await aprobar(); }
+      catch (err) { avisar(err.message); }
+    }, e.verificada ? "" : "principal"));
+  pon(vista, h("h2", {}, "Constructoras"),
+    h("p", { class: "gris" }, "Antes de aprobar, revisa la constancia fiscal y llama al teléfono."),
+    listado(empresas.map(fila), "Todavía no se registra ninguna constructora."));
+}
+
 // ---------- planos ----------
 async function paginaAImagen(archivo, pagina) {
   if (archivo.type !== "application/pdf") return reducir(archivo, 2400);
@@ -517,8 +535,9 @@ async function planos(elegido) {
 // ---------- navegación ----------
 const solicitudes = () => registros("Solicitudes", d => !d.obra_id, "No tienes solicitudes.");
 const mias = () => registros("Mis revisiones", () => true, "Todavía no guardas ningún daño.");
-const PANTALLAS = { inicio, acceso, recuperar, privacidad, constructora, reportar, mias, planos, solicitudes, obras, resumen, equipo, empresa: datosEmpresa };
+const PANTALLAS = { aprobar, inicio, acceso, recuperar, privacidad, constructora, reportar, mias, planos, solicitudes, obras, resumen, equipo, empresa: datosEmpresa };
 const MENUS = {
+  admin: [["aprobar", "Constructoras"]],
   visitante: [["inicio", "Inicio"], ["reportar", "Cámara"], ["constructora", "Soy constructora"]],
   particular: [["reportar", "Reportar"], ["mias", "Mis revisiones"], ["planos", "Mis planos"]],
   supervisor: [["solicitudes", "Solicitudes"], ["obras", "Obras"], ["planos", "Planos"], ["reportar", "Cámara"]],
