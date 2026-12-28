@@ -1,17 +1,32 @@
 """
-Envío de los códigos de SIVIA. Con SMTP_HOST se mandan por correo; sin él, solo en esta PC, salen en la consola.
+Envío de los códigos de SIVIA. Dos formas; sin ninguna, solo en esta PC, salen en la consola.
 
-Variables: SMTP_HOST, SMTP_PORT (587 con STARTTLS, o 465), SMTP_USER, SMTP_PASSWORD, SMTP_DE (remitente).
+  Por HTTPS (Render gratuito bloquea SMTP): BREVO_API_KEY y SMTP_DE (remitente verificado en Brevo).
+  Por SMTP: SMTP_HOST, SMTP_PORT (587 con STARTTLS, o 465), SMTP_USER, SMTP_PASSWORD, SMTP_DE.
 """
+import json
 import os
 import smtplib
 import ssl
 import sys
 import threading
+import urllib.request
 from email.message import EmailMessage
 
 
+def _por_brevo(para, asunto, texto):
+    cuerpo = {"sender": {"email": os.environ["SMTP_DE"], "name": "SIVIA"}, "to": [{"email": para}],
+              "subject": asunto, "textContent": texto}
+    pedido = urllib.request.Request("https://api.brevo.com/v3/smtp/email", data=json.dumps(cuerpo).encode(),
+                                    headers={"api-key": os.environ["BREVO_API_KEY"],
+                                             "Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.urlopen(pedido, timeout=20):
+        pass
+
+
 def mandar(para, asunto, texto):
+    if os.environ.get("BREVO_API_KEY"):
+        return _por_brevo(para, asunto, texto)
     m = EmailMessage()
     m["From"] = os.environ.get("SMTP_DE") or os.environ["SMTP_USER"]
     m["To"], m["Subject"] = para, asunto
@@ -41,12 +56,12 @@ def _en_segundo_plano(para, asunto, texto):
 
 
 def _en_consola(para, asunto, texto):
-    print(f"\n--- correo sin enviar (no hay SMTP_HOST) ---\nPara: {para}\n{asunto}\n{texto}\n", flush=True)
+    print(f"\n--- correo sin enviar (no hay correo configurado) ---\nPara: {para}\n{asunto}\n{texto}\n", flush=True)
 
 
 def enviador(publicada):
-    if os.environ.get("SMTP_HOST"):
+    if os.environ.get("BREVO_API_KEY") or os.environ.get("SMTP_HOST"):
         return _en_segundo_plano
     if publicada:
-        raise SystemExit("Para publicar SIVIA configura el correo: SMTP_HOST, SMTP_USER y SMTP_PASSWORD.")
+        raise SystemExit("Para publicar SIVIA configura el correo: BREVO_API_KEY y SMTP_DE, o SMTP_HOST, SMTP_USER y SMTP_PASSWORD.")
     return _en_consola

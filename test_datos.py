@@ -585,3 +585,44 @@ def test_el_correo_se_envia_cifrado(monkeypatch):
         monkeypatch.setenv(k, v)
     correo.mandar("z@ejemplo.test", "Asunto", "Texto")
     assert [h[0] for h in hechos] == ["abre", "tls", "entra", "manda"]
+
+
+def test_con_brevo_el_correo_sale_por_https(monkeypatch):
+    pedidos = []
+
+    class Respuesta:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+    monkeypatch.setattr(correo.urllib.request, "urlopen", lambda req, timeout: pedidos.append(req) or Respuesta())
+    monkeypatch.setenv("BREVO_API_KEY", "clave-de-ejemplo")
+    monkeypatch.setenv("SMTP_DE", "a@ejemplo.test")
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    assert correo.enviador(publicada=True)
+    correo.mandar("z@ejemplo.test", "Asunto", "Texto")
+    req = pedidos[0]
+    assert req.full_url == "https://api.brevo.com/v3/smtp/email" and req.get_header("Api-key") == "clave-de-ejemplo"
+    assert json.loads(req.data) == {"sender": {"email": "a@ejemplo.test", "name": "SIVIA"},
+                                    "to": [{"email": "z@ejemplo.test"}], "subject": "Asunto", "textContent": "Texto"}
+
+
+def test_en_render_el_limite_usa_la_direccion_del_visitante(tmp_path, monkeypatch):
+    for k, v in {"RENDER": "true", "RENDER_EXTERNAL_HOSTNAME": "s.ejemplo.test", "SIVIA_RESPONSABLE": "E",
+                 "SIVIA_CONTACTO": "d@ejemplo.test", "SMTP_HOST": "smtp.ejemplo.test"}.items():
+        monkeypatch.setenv(k, v)
+    m = app.Manejador.__new__(app.Manejador)
+    m.client_address = ("10.0.0.1", 1)
+
+    class Servidor:
+        dominios = {"s.ejemplo.test"}
+
+    m.server = Servidor()
+    m.headers = {"CF-Connecting-IP": "203.0.113.5", "X-Forwarded-For": "1.1.1.1, 10.0.0.9"}
+    con_cf = m._quien()
+    m.headers = {"CF-Connecting-IP": "203.0.113.5", "X-Forwarded-For": "2.2.2.2, 10.0.0.8"}
+    assert m._quien() == con_cf
+    m.headers = {"CF-Connecting-IP": "203.0.113.6", "X-Forwarded-For": "2.2.2.2, 10.0.0.8"}
+    assert m._quien() != con_cf

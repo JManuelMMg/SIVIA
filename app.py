@@ -103,6 +103,9 @@ class Manejador(BaseHTTPRequestHandler):
             n = int(os.environ.get("SIVIA_PROXIES", "1"))
             if len(saltos) >= n:
                 ip = saltos[-n]
+            # Render pone Cloudflare delante: él escribe esta cabecera y el visitante no puede falsearla
+            if os.environ.get("RENDER"):
+                ip = self.headers.get("CF-Connecting-IP") or ip
         return hashlib.sha256(ip.encode()).hexdigest()[:24]
 
     def _ficha(self):

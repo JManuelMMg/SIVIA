@@ -1,0 +1,22 @@
+# Render: New > Blueprint > este repositorio. Las variables con «sync: false» se escriben allá, nunca aquí.
+services:
+  - type: web
+    name: sivia-app
+    runtime: python
+    plan: free
+    region: ohio          # la base y el bucket están en us-east-2
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    envVars:
+      - {key: SIVIA_ESCUCHA, value: 0.0.0.0}
+      - {key: SIVIA_BUCKET, value: img}
+      - {key: AWS_REGION, value: us-east-2}
+      - {key: DATABASE_URL, sync: false}
+      - {key: AWS_ENDPOINT_URL_S3, sync: false}
+      - {key: AWS_ACCESS_KEY_ID, sync: false}
+      - {key: AWS_SECRET_ACCESS_KEY, sync: false}
+      - {key: BREVO_API_KEY, sync: false}
+      - {key: SMTP_DE, sync: false}
+      - {key: SIVIA_RESPONSABLE, sync: false}
+      - {key: SIVIA_DOMICILIO, sync: false}
+      - {key: SIVIA_CONTACTO, sync: false}

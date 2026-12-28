@@ -31,6 +31,9 @@ Las cuentas y su contraseña están en `demo.py`.
 
 ## Publicarla
 
+En Render: New > Blueprint con este repositorio (`render.yaml`); pide las variables al crearlo. El plan gratuito
+bloquea SMTP, así que el correo va por HTTPS con Brevo (`BREVO_API_KEY` y `SMTP_DE`).
+
 Necesita un proxy con HTTPS delante (Render, por ejemplo) y estas variables, además de las de `.env.example`:
 
     SIVIA_ESCUCHA=0.0.0.0
@@ -38,7 +41,7 @@ Necesita un proxy con HTTPS delante (Render, por ejemplo) y estas variables, ade
 
 Orden de arranque: `python app.py` (toma el puerto de `PORT`).
 
-Además hacen falta el correo (`SMTP_*`) y los datos del aviso de privacidad (`SIVIA_RESPONSABLE`, `SIVIA_CONTACTO`):
+Además hacen falta el correo (`BREVO_API_KEY` o `SMTP_*`) y los datos del aviso de privacidad (`SIVIA_RESPONSABLE`, `SIVIA_CONTACTO`):
 sin ellos no arranca publicada. Antes de abrirla, que alguien con conocimiento legal revise el aviso, y comprueba que
 el límite por persona vea la dirección real del visitante (`SIVIA_PROXIES`, saltos de proxy; por defecto 1).
 
