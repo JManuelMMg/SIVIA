@@ -1,0 +1,6 @@
+.env
+datos_locales/
+datos_demo/
+__pycache__/
+*.pyc
+*.db

@@ -1,0 +1,59 @@
+"""
+Cuentas y datos DE EJEMPLO para probar cada rol en tu PC. No usar con datos reales.
+
+  python demo.py                 los crea en datos_demo/
+  python app.py --datos datos_demo
+"""
+import argparse
+import base64
+import io
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+import datos
+
+CLAVE = "demo-sivia-2026"
+CUENTAS = {"Particular": "ana@ejemplo.test", "Dueño de constructora": "dario@ejemplo.test",
+           "Supervisor": "sam@ejemplo.test"}
+
+
+def dibujo(color):
+    im = Image.new("RGB", (900, 650), color)
+    d = ImageDraw.Draw(im)
+    d.line([(120, 90), (330, 260), (300, 390), (560, 580)], fill=(40, 40, 40), width=7)
+    b = io.BytesIO()
+    im.save(b, "JPEG")
+    return base64.b64encode(b.getvalue()).decode()
+
+
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("--datos", default=str(Path(__file__).resolve().parent / "datos_demo"))
+a = ap.parse_args()
+p = datos.Plataforma(a.datos)
+if p._uno("SELECT 1 FROM usuarios LIMIT 1"):
+    raise SystemExit("Ya hay cuentas en esa carpeta; no toco nada.")
+
+ana = p.registrar("Ana (ejemplo)", CUENTAS["Particular"], CLAVE)
+dario = p.alta_constructora("Constructora Ladera (ejemplo)", "Jalisco", "Zapopan, Guadalajara", "3300000000",
+                            "Darío (ejemplo)", CUENTAS["Dueño de constructora"], CLAVE)
+p.verificar(dario["empresa_id"])
+dario = p.usuario(dario["id"])
+p.agregar_personal(dario, "Sam (ejemplo)", CUENTAS["Supervisor"], CLAVE)
+
+
+def guarda(u, tipo, donde, **k):
+    return p.guardar_dano(u, {"dano": tipo, "donde": donde, "estado": "Jalisco", "municipio": "Zapopan",
+                              "foto": dibujo((190, 184, 172)), **k})
+
+
+grieta = guarda(ana, "Grieta", "Muro de la sala")
+p.accion(ana, grieta["id"], "medida", {"mm": 1.0})
+guarda(ana, "Bache", "Frente al número 12")
+techo = guarda(ana, "Se ve el fierro", "Losa del patio")
+p.accion(ana, techo["id"], "pedir", {"empresa_id": dario["empresa_id"], "telefono": "3311112222", "acepto": True})
+obra = p.crear_obra(dario, "Repavimentación Av. Central (ejemplo)", "Zapopan")
+guarda(dario, "Coladera sin tapa", "Cruce con la calle 3", obra_id=obra["id"])
+print("Listo. Contraseña de las tres cuentas: la constante CLAVE de este archivo.")
+for rol, correo in CUENTAS.items():
+    print(f"  {rol:<24}{correo}")

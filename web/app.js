@@ -1,0 +1,497 @@
+// Pantallas de SIVIA. Todo el texto entra con textContent; los permisos los decide el servidor.
+import { montar } from "/escena.js";
+
+const $ = s => document.querySelector(s);
+const vista = $("#vista"), dialogo = $("#dialogo");
+let yo = null, ESTADOS = [], DANOS = {}, camara = null, inicioCat = "edif";
+
+function h(etiqueta, props = {}, ...hijos) {
+  const e = document.createElement(etiqueta);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("on") || k === "value" || k === "checked" || k === "disabled" || k === "htmlFor") e[k] = v;
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  e.append(...hijos.flat(Infinity).filter(x => x != null && x !== false));
+  return e;
+}
+// replaceChildren escribe "null" o "false" como texto: se filtran aquí
+function pon(donde, ...hijos) {
+  donde.replaceChildren(...hijos.flat(Infinity).filter(x => x != null && x !== false));
+}
+const boton = (texto, onclick, clase) => h("button", { type: "button", onclick, class: clase }, texto);
+const campo = (texto, control) => h("label", {}, texto, control);
+const entrada = (nombre, props = {}) => h("input", { name: nombre, ...props });
+const lista = (nombre, pares, props = {}) => h("select", { name: nombre, ...props }, pares.map(([v, t]) => h("option", { value: v }, t)));
+const nivel = u => h("span", { class: `nivel ${u}` }, { urgente: "Urgente", pronto: "Pronto", espera: "Puede esperar" }[u]);
+const pesos = n => Number(n).toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
+const empresa = () => yo && yo.rol !== "particular";
+
+let reloj;
+function avisar(t) {
+  const a = $("#aviso");
+  a.textContent = t;
+  a.style.display = "block";
+  clearTimeout(reloj);
+  reloj = setTimeout(() => { a.style.display = "none"; }, 4000);
+}
+
+async function api(ruta, cuerpo) {
+  const r = await fetch(ruta, cuerpo === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo),
+  });
+  const x = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(x.error || `El servidor respondió ${r.status}.`);
+  return x;
+}
+
+// formulario que muestra el error debajo y no se envía dos veces
+function formulario(campos, textoBoton, accion) {
+  const falta = h("p", { class: "error", role: "alert" });
+  const ok = h("button", { class: "principal" }, textoBoton);
+  const f = h("form", {}, campos, falta, ok);
+  f.onsubmit = async e => {
+    e.preventDefault();
+    falta.textContent = "";
+    ok.disabled = true;
+    try { await accion(Object.fromEntries(new FormData(f)), f); }
+    catch (err) { falta.textContent = err.message; }
+    finally { ok.disabled = false; }
+  };
+  return f;
+}
+
+async function reducir(fuente, maximo = 2048) {
+  const img = fuente instanceof Blob ? await createImageBitmap(fuente) : fuente;
+  const w = img.videoWidth || img.width, alto = img.videoHeight || img.height, e = Math.min(1, maximo / Math.max(w, alto));
+  const c = h("canvas", { width: Math.round(w * e), height: Math.round(alto * e) });
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.88);
+}
+const sinPrefijo = url => url.split(",")[1];
+
+function apagarCamara() {
+  camara?.getTracks().forEach(t => t.stop());
+  camara = null;
+}
+
+// ---------- portada y cuentas ----------
+function inicio() {
+  const escena = h("div", { class: "escena", "aria-label": "Edificio y calle con daños señalados" });
+  const puerta = (titulo, texto, cat, clase) => h("button", { type: "button", class: `puerta ${clase}`, onclick: () => { inicioCat = cat; location.hash = "reportar"; } }, h("b", {}, titulo), h("span", {}, texto));
+  pon(vista, 
+    h("section", { class: "heroe" },
+      h("div", {},
+        h("h1", {}, "Detecta el daño a tiempo y dale seguimiento"),
+        h("p", { class: "gris" }, "Toma una foto de tu casa, tu obra o tu calle. Guarda el registro, pide ayuda a una constructora verificada y sigue el avance."),
+        h("h3", {}, "¿Qué quieres reportar?"),
+        h("div", { class: "rej" }, puerta("Casa o edificio", "Grietas, óxido, fierro expuesto", "edif", "principal"), puerta("Calle", "Baches, coladeras, árboles", "vial", ""))),
+      escena),
+    h("ol", { class: "pasos" },
+      [["Toma la foto", "Con la cámara o desde tu galería."], ["Di dónde está", "Estado, municipio y una referencia."], ["Atiéndelo", "Pide cotización o entrega la hoja en tu municipio."]]
+        .map(([t, d]) => h("li", {}, h("h3", {}, t), h("p", { class: "gris" }, d)))));
+  montar(escena);
+}
+
+async function entrar(datos, ruta) {
+  yo = await api(ruta, datos);
+  location.hash = yo.rol === "particular" ? "reportar" : yo.rol === "dueno" ? "resumen" : "solicitudes";
+  pintar();
+}
+
+function cuentaNueva() {
+  const clave = () => campo("Contraseña (mínimo 10 caracteres)", entrada("clave", { type: "password", autocomplete: "new-password", required: "" }));
+  return [campo("Tu nombre", entrada("nombre", { required: "", autocomplete: "name" })), campo("Correo", entrada("correo", { type: "email", required: "", autocomplete: "email" })), clave()];
+}
+
+function acceso() {
+  pon(vista, h("img", { class: "logo", src: "/logo.png", alt: "SIVIA, Sistema Inteligente de Vigilancia de Infraestructura y Anomalías" }), h("div", { class: "rej" },
+    h("section", { class: "caja" }, h("h2", {}, "Entrar"),
+      formulario([campo("Correo", entrada("correo", { type: "email", required: "", autocomplete: "username" })), campo("Contraseña", entrada("clave", { type: "password", required: "", autocomplete: "current-password" }))], "Entrar", d => entrar(d, "/api/entrar"))),
+    h("section", { class: "caja" }, h("h2", {}, "Crear cuenta personal"), h("p", { class: "gris" }, "Para guardar tus daños y pedir ayuda."),
+      formulario(cuentaNueva(), "Crear cuenta", d => entrar(d, "/api/registro")))));
+}
+
+function constructora() {
+  pon(vista, h("section", { class: "caja estrecha" }, h("h2", {}, "Registra tu constructora"),
+    h("p", { class: "gris" }, "Revisamos tu constancia fiscal y tu teléfono antes de mostrarte a los clientes."),
+    formulario([campo("Nombre de la empresa", entrada("empresa", { required: "" })), campo("Estado", lista("estado", ESTADOS.map(e => [e, e]))),
+      campo("Municipios donde trabajas (separados por comas)", entrada("municipios", { required: "" })), campo("Teléfono de la empresa", entrada("telefono", { type: "tel", required: "" })), ...cuentaNueva()],
+      "Registrar", d => entrar(d, "/api/alta-constructora"))));
+}
+
+// ---------- reportar (cámara) ----------
+async function reportar() {
+  let foto = null, obras = [];
+  if (empresa()) obras = await api("/api/obras");
+  const video = h("video", { autoplay: "", muted: "", playsinline: "" }), imagen = h("img", { alt: "Foto a registrar" });
+  const texto = h("p", {}, "Enciende la cámara o sube una foto."), marco = h("canvas", { class: "marco" });
+  const visor = h("div", { class: "visor" }, texto);
+  const sugerencia = h("p", { class: "gris", role: "status" });
+  const repetido = h("div", { class: "fila" });
+  const cat = lista("categoria", [["edif", "Casa o edificio"], ["vial", "Calle"]]);
+  cat.value = inicioCat;
+  const dano = lista("dano", []);
+  const llenaDanos = () => dano.replaceChildren(h("option", { value: "" }, "Elige qué ves"), ...Object.entries(DANOS).filter(([, d]) => d[1] === cat.value).map(([n]) => h("option", { value: n }, n)));
+  llenaDanos();
+
+  const poner = async url => {
+    foto = url;
+    apagarCamara();
+    imagen.src = url;
+    visor.replaceChildren(imagen, marco);
+    encender.textContent = "Encender cámara";
+    await analizar();
+  };
+  const analizar = async () => {
+    marco.getContext("2d").clearRect(0, 0, marco.width, marco.height);
+    if (!foto) return;
+    if (cat.value !== "vial") { sugerencia.textContent = "Todavía no detectamos daños en concreto de forma automática: elige tú lo que ves."; return; }
+    sugerencia.textContent = "Analizando…";
+    try {
+      const r = await api("/api/detectar", { foto: sinPrefijo(foto) });
+      if (!r.disponible) sugerencia.textContent = "El análisis no está disponible: elige tú lo que ves.";
+      else if (!r.hallazgos.length) sugerencia.textContent = "No encontré daños en la foto. Si ves alguno, elígelo tú.";
+      else {
+        const m = r.hallazgos.reduce((a, b) => (b.confianza > a.confianza ? b : a));
+        dano.value = m.dano;
+        sugerencia.textContent = `Sugerencia: ${m.dano} (${Math.round(m.confianza * 100)} % de confianza). Puedes cambiarla.`;
+        await imagen.decode();
+        marco.width = imagen.naturalWidth; marco.height = imagen.naturalHeight;
+        marco.style.objectFit = "contain";
+        const g = marco.getContext("2d"), [x, y, w, alto] = m.caja;
+        g.strokeStyle = "#ffb020"; g.lineWidth = Math.max(3, marco.width / 200);
+        g.strokeRect(x * marco.width, y * marco.height, w * marco.width, alto * marco.height);
+        await revisarRepetido();
+      }
+    } catch (e) { sugerencia.textContent = e.message; }
+  };
+
+  const encender = boton("Encender cámara", async () => {
+    if (camara) {
+      await poner(await reducir(video));
+      return;
+    }
+    try {
+      camara = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      video.srcObject = camara;
+      visor.replaceChildren(video);
+      encender.textContent = "Tomar foto";
+    } catch { sugerencia.textContent = "No pude abrir la cámara. Revisa el permiso o sube una foto."; }
+  }, "principal");
+  const archivo = entrada("archivo", { type: "file", accept: "image/*" });
+  archivo.onchange = async () => {
+    if (!archivo.files[0]) return;
+    try { await poner(await reducir(archivo.files[0])); }
+    catch { sugerencia.textContent = "No pude leer esa imagen. Usa JPG o PNG."; }
+  };
+
+  const estado = lista("estado", ESTADOS.map(e => [e, e])), municipio = entrada("municipio", {}), donde = entrada("donde", { placeholder: "Calle, número o parte de la casa" });
+  estado.value = localStorage.getItem("estado") || "Jalisco";
+  municipio.value = localStorage.getItem("municipio") || "";
+  const revisarRepetido = async () => {
+    repetido.replaceChildren();
+    if (yo?.rol !== "particular" || cat.value !== "vial" || !dano.value || !municipio.value.trim()) return;
+    const q = new URLSearchParams({ dano: dano.value, estado: estado.value, municipio: municipio.value });
+    const { personas } = await api(`/api/repetidos?${q}`);
+    if (!personas) return;
+    repetido.append(h("span", {}, `${personas} persona(s) ya reportaron esto en ${municipio.value}.`), boton("Yo también lo vi", async () => {
+      const r = await api("/api/testigo", { dano: dano.value, estado: estado.value, municipio: municipio.value });
+      repetido.replaceChildren(h("span", {}, `Sumado: ya son ${r.personas}.`));
+    }));
+  };
+  dano.onchange = municipio.onchange = estado.onchange = revisarRepetido;
+  cat.onchange = () => { inicioCat = cat.value; llenaDanos(); repetido.replaceChildren(); analizar(); };
+
+  let datosFormulario;
+  if (!yo) datosFormulario = h("p", {}, "Para guardar el registro y darle seguimiento, ", h("a", { href: "#acceso" }, "entra o crea tu cuenta"), ".");
+  else if (empresa() && !obras.length) datosFormulario = h("p", {}, "Primero ", h("a", { href: "#obras" }, "crea una obra"), " para guardar daños en ella.");
+  else {
+    const lugar = empresa()
+      ? [campo("Obra", lista("obra_id", obras.map(o => [o.id, o.nombre]))), campo("Dónde en la obra", donde)]
+      : [campo("Estado", estado), campo("Municipio", municipio), campo("Dónde está", donde)];
+    datosFormulario = formulario([...lugar, repetido], "Guardar registro", async d => {
+      if (!foto) throw new Error("Falta la foto.");
+      if (!dano.value) throw new Error("Elige qué ves.");
+      if (!empresa()) { localStorage.setItem("estado", d.estado); localStorage.setItem("municipio", d.municipio); }
+      const r = await api("/api/danos", { ...d, obra_id: d.obra_id ? Number(d.obra_id) : undefined, dano: dano.value, foto: sinPrefijo(foto) });
+      avisar(`Guardado con folio ${r.folio}.`);
+      location.hash = empresa() ? "obras" : "mias";
+    });
+  }
+  pon(vista, h("h2", {}, "Reportar un daño"), h("div", { class: "rej" },
+    h("section", {}, visor, h("p", { class: "fila" }, encender, h("label", { class: "boton" }, "Subir foto", Object.assign(archivo, { hidden: true }))), sugerencia),
+    h("section", { class: "caja" }, campo("Es en", cat), campo("Qué ves", dano), datosFormulario)));
+}
+
+// ---------- registros ----------
+const PASOS = { guardado: "Guardado", solicitado: "Solicitado", aceptado: "Aceptado", cotizado: "Cotizado", contratado: "Contratado", atendido: "Atendido", cerrado: "Cerrado", entregado: "Entregado al municipio" };
+
+function fila(d, recargar) {
+  return h("div", { class: "item entra" },
+    h("img", { class: "mini", src: `/archivos/${d.foto}`, alt: "" }),
+    h("span", { class: "texto" }, h("b", {}, `${d.folio} · ${d.dano}`), h("br"),
+      h("span", { class: "gris" }, `${d.donde || d.municipio} · ${PASOS[d.paso]}${d.testigos > 1 ? ` · ${d.testigos} personas` : ""}`)),
+    nivel(d.urgencia), boton("Ver detalle", () => detalle(d, recargar)));
+}
+
+const listado = (filas, vacio) => filas.length ? h("div", { class: "lista" }, filas) : h("p", { class: "caja gris" }, vacio);
+
+function detalle(d, recargar) {
+  const vial = d.categoria === "vial", obra = empresa() && !d.constructora;
+  const pasos = vial && !obra ? ["guardado", "entregado", "atendido", "cerrado"] : obra ? ["guardado", "atendido", "cerrado"] : ["guardado", "solicitado", "aceptado", "cotizado", "contratado", "atendido", "cerrado"];
+  const va = pasos.indexOf(d.paso);
+  const hacer = async (accion, cuerpo = {}) => {
+    try {
+      const r = await api(`/api/danos/${d.id}/${accion}`, cuerpo);
+      await recargar();
+      if (accion === "rechazar") { dialogo.close(); avisar("Solicitud rechazada."); } else detalle(r, recargar);
+    } catch (e) { avisar(e.message); }
+  };
+  const acciones = [];
+  if (d.paso === "solicitado" && empresa()) acciones.push(boton("Aceptar solicitud", () => hacer("aceptar"), "principal"));
+  if (empresa() && !obra && ["aceptado", "cotizado"].includes(d.paso))
+    acciones.push(formulario([campo("Monto en pesos", entrada("monto", { type: "number", min: "1", required: "" })), campo("Días de trabajo", entrada("dias", { type: "number", min: "1", required: "" }))], "Enviar cotización", v => hacer("cotizar", v)));
+  if (empresa() && !obra && ["solicitado", "aceptado", "cotizado"].includes(d.paso))
+    acciones.push(formulario([campo("Motivo del rechazo", entrada("motivo", { required: "" }))], "Rechazar", v => hacer("rechazar", v)));
+  if (empresa()) {
+    const u = lista("urgencia", [["urgente", "Urgente"], ["pronto", "Pronto"], ["espera", "Puede esperar"]]);
+    u.value = d.urgencia;
+    u.onchange = () => hacer("urgencia", { urgencia: u.value });
+    acciones.push(campo("Urgencia confirmada", u));
+    if ((obra && d.paso === "guardado") || d.paso === "contratado") {
+      const f = entrada("foto", { type: "file", accept: "image/*", required: "" });
+      acciones.push(formulario([campo("Foto del después", f)], "Marcar atendido", async () => hacer("atender", { foto: sinPrefijo(await reducir(f.files[0])) })));
+    }
+  } else {
+    if (d.paso === "guardado" && !vial) acciones.push(boton("Pedir revisión a una constructora", () => pedir(d, recargar), "principal"));
+    if (d.paso === "cotizado") acciones.push(boton("Aceptar cotización", () => hacer("contratar"), "principal"));
+    if (vial && d.paso === "guardado") acciones.push(boton("Ya entregué la hoja al municipio", () => hacer("entregar")));
+    if (!d.constructora && ["guardado", "entregado"].includes(d.paso)) acciones.push(boton("Ya lo arreglaron", () => hacer("atender")));
+  }
+  const propio = !d.constructora || empresa();
+  if (d.paso === "atendido" && propio) acciones.push(boton("Cerrar", () => hacer("cerrar"), "principal"));
+  if (["atendido", "cerrado"].includes(d.paso) && propio) acciones.push(boton("Reabrir", () => hacer("reabrir")));
+
+  const medidas = [];
+  if (d.dano === "Grieta" && (!empresa() || obra)) {
+    const m = d.medidas, crecio = m.length > 1 ? +(m.at(-1).mm - m[0].mm).toFixed(1) : null;
+    medidas.push(h("h3", {}, "¿Está creciendo?"), h("p", { class: "gris" }, "Mide el ancho con una regla, siempre en el mismo punto."),
+      m.map(x => h("div", {}, `${x.fecha}: ${x.mm} mm`)),
+      crecio === null ? null : h("p", { class: crecio > 0 ? "error" : "gris" }, crecio > 0 ? `Creció ${crecio} mm desde el ${m[0].fecha}. Pide que la revise un ingeniero.` : "Sin crecimiento desde la primera medida."),
+      formulario([campo("Ancho de hoy en milímetros", entrada("mm", { type: "number", step: "0.1", min: "0.1", required: "" }))], "Anotar medida", v => hacer("medida", v)));
+  }
+
+  pon(dialogo, 
+    h("h2", {}, `${d.folio} · ${d.dano}`), h("p", { class: "gris" }, `${d.donde || "La dirección se muestra al aceptar"} · ${d.municipio}, ${d.estado}`),
+    nivel(d.urgencia), h("p", {}, d.consejo),
+    h("ol", { class: "linea" }, pasos.map((p, i) => h("li", { class: i <= va ? "hecho" : "" }, PASOS[p]))),
+    h("div", { class: "fotos" }, h("img", { src: `/archivos/${d.foto}`, alt: "Antes" }), d.foto_despues ? h("img", { src: `/archivos/${d.foto_despues}`, alt: "Después" }) : null),
+    d.constructora && !empresa() ? h("p", {}, `Constructora: ${d.constructora}`) : null,
+    d.motivo && !empresa() ? h("p", { class: "error" }, `Solicitud rechazada: ${d.motivo}`) : null,
+    d.monto ? h("h3", {}, `Cotización: ${pesos(d.monto)} · ${d.dias} días`) : null,
+    empresa() && d.telefono ? h("p", {}, `Teléfono del cliente: ${d.telefono}`) : null,
+    ...acciones, ...medidas.flat().filter(Boolean),
+    h("p", { class: "fila entre" }, boton("Cerrar ventana", () => dialogo.close()), boton("Imprimir o guardar PDF", () => imprimir(d))));
+  if (!dialogo.open) dialogo.showModal();
+}
+
+async function imprimir(d) {
+  const fotos = [d.foto, d.foto_despues].filter(Boolean).map((f, i) => h("img", { src: `/archivos/${f}`, alt: i ? "Después" : "Antes" }));
+  const logo = h("img", { class: "logo", src: "/logo.png", alt: "SIVIA" });
+  $("#hoja").replaceChildren(logo, h("h1", {}, `SIVIA · Folio ${d.folio}`), h("p", {}, `${d.dano} · ${d.donde || ""} · ${d.municipio}, ${d.estado}`),
+    h("p", {}, `Urgencia: ${d.urgencia} · Situación: ${PASOS[d.paso]} · Personas que lo reportan: ${d.testigos}`), ...fotos,
+    ...d.medidas.map(x => h("p", {}, `Medida del ${x.fecha}: ${x.mm} mm`)), h("p", {}, "Registro informativo. No es un dictamen técnico."));
+  await Promise.all([logo, ...fotos].map(i => i.decode().catch(() => {})));
+  dialogo.close();
+  print();
+}
+
+async function pedir(d, recargar) {
+  const [empresas, planos] = await Promise.all([
+    api(`/api/constructoras?${new URLSearchParams({ estado: d.estado, municipio: d.municipio })}`), api("/api/planos")]);
+  const cerrar = boton("Cancelar", () => dialogo.close());
+  if (!empresas.length) {
+    pon(dialogo, h("h2", {}, "Aún no hay constructoras en tu zona"), h("p", {}, `No tenemos ninguna verificada en ${d.municipio}, ${d.estado}. Tu registro queda guardado.`), cerrar);
+    return;
+  }
+  pon(dialogo, h("h2", {}, "Pedir revisión"), formulario([
+    h("p", { class: "gris" }, "Elige una. Solo esa constructora verá tu solicitud; tu teléfono y dirección, hasta que la acepte."),
+    empresas.map((e, i) => h("label", {}, entrada("empresa_id", { type: "radio", value: e.id, checked: !i }), `${e.nombre} · ${e.trabajos} trabajo(s) cerrado(s) en SIVIA`)),
+    campo("Tu teléfono", entrada("telefono", { type: "tel", required: "" })),
+    planos.length ? campo("Adjuntar un plano (opcional)", lista("plano_id", [["", "Ninguno"], ...planos.map(p => [p.id, p.nombre])])) : null,
+    h("label", {}, entrada("acepto", { type: "checkbox" }), "Acepto compartir la foto y la ubicación, y mi teléfono y dirección cuando acepten."),
+  ], "Enviar solicitud", async v => {
+    const r = await api(`/api/danos/${d.id}/pedir`, { empresa_id: Number(v.empresa_id), telefono: v.telefono, plano_id: v.plano_id ? Number(v.plano_id) : null, acepto: v.acepto === "on" });
+    await recargar();
+    detalle(r, recargar);
+  }), cerrar);
+}
+
+async function registros(titulo, filtro, vacio) {
+  const danos = (await api("/api/danos")).filter(filtro);
+  const recargar = () => registros(titulo, filtro, vacio);
+  const caja = h("div");
+  const cat = lista("categoria", [["", "Todo"], ["edif", "Edificación"], ["vial", "Vialidad"]], { "aria-label": "Filtrar" });
+  const pintarFilas = () => caja.replaceChildren(listado(danos.filter(d => !cat.value || d.categoria === cat.value).map(d => fila(d, recargar)), vacio));
+  cat.onchange = pintarFilas;
+  pintarFilas();
+  pon(vista, h("div", { class: "fila entre" }, h("h2", {}, titulo), h("div", {}, cat)), caja);
+}
+
+// ---------- constructora ----------
+async function obras() {
+  const [o, danos] = await Promise.all([api("/api/obras"), api("/api/danos")]);
+  pon(vista, h("h2", {}, "Obras"), h("div", { class: "rej" },
+    h("section", {}, o.length ? o.map(x => h("div", { class: "caja entra" }, h("h3", {}, x.nombre), h("p", { class: "gris" }, `${x.municipio} · ${x.atendidos} de ${x.total} daños atendidos`),
+      h("progress", { max: Math.max(1, x.total), value: x.atendidos }),
+      listado(danos.filter(d => d.obra_id === x.id).map(d => fila(d, obras)), "Sin daños registrados."))) : h("p", { class: "caja gris" }, "Todavía no tienes obras.")),
+    h("section", { class: "caja" }, h("h3", {}, "Nueva obra"),
+      formulario([campo("Nombre", entrada("nombre", { required: "" })), campo("Municipio", entrada("municipio", { required: "" }))], "Crear obra", async d => { await api("/api/obras", d); await obras(); }),
+      h("p", {}, h("a", { href: "#reportar" }, "Registrar un daño en una obra")))));
+}
+
+async function resumen() {
+  const [d, o] = await Promise.all([api("/api/danos"), api("/api/obras")]);
+  const abiertos = d.filter(x => !["atendido", "cerrado"].includes(x.paso));
+  const cifra = (n, t) => h("div", { class: "caja cifra entra" }, h("b", {}, String(n)), t);
+  pon(vista, h("h2", {}, yo.empresa.nombre),
+    yo.empresa.verificada ? null : h("p", { class: "caja error" }, "Tu empresa está en revisión: todavía no aparece para los clientes."),
+    h("div", { class: "rej" }, cifra(d.filter(x => x.paso === "solicitado").length, "solicitudes por responder"), cifra(abiertos.filter(x => x.urgencia === "urgente").length, "urgentes abiertos"), cifra(o.length, "obras"), cifra(d.length - abiertos.length, "daños atendidos")),
+    h("h3", {}, "Lo urgente"), listado(abiertos.filter(x => x.urgencia === "urgente").map(x => fila(x, resumen)), "Nada urgente."));
+}
+
+async function equipo() {
+  const personas = await api("/api/equipo");
+  pon(vista, h("h2", {}, "Equipo"), h("div", { class: "rej" },
+    h("div", { class: "lista" }, personas.map(p => h("div", { class: "item" }, h("span", { class: "texto" }, h("b", {}, p.nombre), h("br"), h("span", { class: "gris" }, `${p.correo} · ${p.rol === "dueno" ? "Dueño" : "Supervisor"}${p.activo ? "" : " · de baja"}`)),
+      p.rol === "supervisor" ? boton(p.activo ? "Dar de baja" : "Reactivar", async () => { await api(`/api/equipo/${p.id}`, { activo: !p.activo }); await equipo(); }) : null))),
+    h("section", { class: "caja" }, h("h3", {}, "Agregar supervisor"), h("p", { class: "gris" }, "Entrégale su contraseña en persona."),
+      formulario(cuentaNueva(), "Agregar", async d => { await api("/api/equipo", d); await equipo(); }))));
+}
+
+async function datosEmpresa() {
+  const b = await api("/api/bitacora");
+  const e = yo.empresa;
+  pon(vista, h("h2", {}, "Empresa"), h("div", { class: "rej" },
+    h("section", { class: "caja" }, h("h3", {}, e.nombre), h("p", { class: "gris" }, `${e.estado} · ${e.verificada ? "Verificada" : "En revisión"}`),
+      formulario([campo("Municipios donde trabajas", entrada("municipios", { value: e.municipios, required: "" })), campo("Teléfono", entrada("telefono", { value: e.telefono, required: "" }))], "Guardar cambios", async d => {
+        await api("/api/empresa", d); yo = (await api("/api/yo")).usuario; avisar("Guardado.");
+      })),
+    h("section", { class: "caja" }, h("h3", {}, "Bitácora"), h("table", {}, b.map(x => h("tr", {}, h("td", {}, x.fecha.replace("T", " ")), h("td", {}, x.usuario), h("td", {}, x.accion)))))));
+}
+
+// ---------- planos ----------
+async function paginaAImagen(archivo, pagina) {
+  if (archivo.type !== "application/pdf") return reducir(archivo, 2400);
+  const pdf = await import("https://unpkg.com/pdfjs-dist@4.4.168/build/pdf.min.mjs");
+  pdf.GlobalWorkerOptions.workerSrc = "https://unpkg.com/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs";
+  const doc = await pdf.getDocument({ data: await archivo.arrayBuffer(), isEvalSupported: false }).promise;
+  const p = await doc.getPage(Math.min(Math.max(1, pagina), doc.numPages));
+  const base = p.getViewport({ scale: 1 }), vp = p.getViewport({ scale: 2000 / Math.max(base.width, base.height) });
+  const c = h("canvas", { width: Math.round(vp.width), height: Math.round(vp.height) });
+  await p.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+  return c.toDataURL("image/jpeg", 0.9);
+}
+
+async function planos(elegido) {
+  const todos = await api("/api/planos");
+  const actual = todos.find(p => p.id === elegido) || todos[0];
+  const archivo = entrada("archivo", { type: "file", accept: "image/png,image/jpeg,application/pdf", required: "" });
+  const subir = formulario([campo("Nombre", entrada("nombre", { required: "" })), campo("Imagen o PDF", archivo), campo("Página (si es PDF)", entrada("pagina", { type: "number", min: "1", value: "1" }))], "Subir plano", async d => {
+    let imagen;
+    try { imagen = await paginaAImagen(archivo.files[0], Number(d.pagina)); }
+    catch { throw new Error("No pude leer el archivo. Usa JPG, PNG o PDF; un DWG hay que exportarlo a PDF."); }
+    const p = await api("/api/planos", { nombre: d.nombre, imagen: sinPrefijo(imagen) });
+    await planos(p.id);
+  });
+  const lado = h("section", { class: "caja" }, h("h3", {}, "Subir plano o croquis"), subir,
+    todos.length ? campo("Ver plano", Object.assign(lista("ver", todos.map(p => [p.id, p.nombre])), { value: String(actual.id), onchange: e => planos(Number(e.target.value)) })) : null);
+  if (!actual) { pon(vista, h("h2", {}, "Planos"), h("div", { class: "rej" }, lado, h("p", { class: "caja gris" }, "Sube un plano para señalar dónde está cada falla."))); return; }
+
+  let marcas = structuredClone(actual.marcas), trazo = null;
+  const fondo = new Image();
+  fondo.src = `/archivos/${actual.archivo}`;
+  await fondo.decode();
+  const c = h("canvas", { width: fondo.width, height: fondo.height, "aria-label": "Plano con marcas" }), g = c.getContext("2d");
+  const notas = h("div");
+  const herramienta = lista("t", [["circulo", "Encerrar en círculo"], ["flecha", "Flecha"], ["punto", "Punto"], ["lapiz", "Lápiz"]]);
+  const tipo = lista("dano", Object.keys(DANOS).map(n => [n, n]));
+  const dibuja = () => {
+    g.drawImage(fondo, 0, 0);
+    const grueso = Math.max(3, c.width / 250);
+    [...marcas, trazo].filter(Boolean).forEach((m, i) => {
+      const p = m.p.map(([x, y]) => [x * c.width, y * c.height]), [a, b] = [p[0], p.at(-1)];
+      g.strokeStyle = g.fillStyle = { urgente: "#b42318", pronto: "#b06a00", espera: "#1f6f6a" }[DANOS[m.dano][0]];
+      g.lineWidth = grueso; g.lineCap = "round"; g.beginPath();
+      if (m.t === "circulo") g.ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2 + 4, Math.abs(b[1] - a[1]) / 2 + 4, 0, 0, 7);
+      else if (m.t === "punto") g.arc(a[0], a[1], grueso * 2.5, 0, 7);
+      else {
+        p.forEach(([x, y], j) => (j ? g.lineTo(x, y) : g.moveTo(x, y)));
+        if (m.t === "flecha") {
+          const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+          for (const d of [2.6, -2.6]) { g.moveTo(...b); g.lineTo(b[0] + grueso * 5 * Math.cos(ang + d), b[1] + grueso * 5 * Math.sin(ang + d)); }
+        }
+      }
+      m.t === "punto" ? g.fill() : g.stroke();
+      g.font = `700 ${grueso * 6}px sans-serif`;
+      g.fillText(String(i + 1), a[0] + grueso * 2, a[1] - grueso * 2);
+    });
+  };
+  const refrescaNotas = () => notas.replaceChildren(...marcas.map((m, i) => {
+    const n = entrada("nota", { value: m.nota, placeholder: "Nota", "aria-label": `Nota de la marca ${i + 1}`, disabled: !actual.editable });
+    n.oninput = () => { m.nota = n.value; };
+    return h("div", { class: "item" }, h("b", {}, `${i + 1}. ${m.dano}`), h("span", { class: "texto" }, n),
+      actual.editable ? boton("Borrar", () => { marcas.splice(i, 1); dibuja(); refrescaNotas(); }) : null);
+  }));
+  const punto = e => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top].map((v, i) => Math.min(1, Math.max(0, v / (i ? r.height : r.width)))); };
+  c.onpointerdown = e => {
+    if (!actual.editable) return;
+    try { c.setPointerCapture(e.pointerId); } catch { /* sin captura se dibuja igual */ }
+    trazo = { t: herramienta.value, dano: tipo.value, nota: "", p: [punto(e)] };
+    dibuja();
+  };
+  c.onpointermove = e => {
+    if (!trazo || trazo.t === "punto") return;
+    trazo.p = trazo.t === "lapiz" ? [...trazo.p, punto(e)].slice(0, 500) : [trazo.p[0], punto(e)];
+    dibuja();
+  };
+  c.onpointerup = () => { if (trazo) { marcas.push(trazo); trazo = null; dibuja(); refrescaNotas(); } };
+  const controles = actual.editable
+    ? h("div", { class: "fila" }, h("div", {}, herramienta), h("div", {}, tipo), boton("Deshacer", () => { marcas.pop(); dibuja(); refrescaNotas(); }),
+      boton("Guardar marcas", async () => { try { await api(`/api/planos/${actual.id}`, { marcas }); avisar("Marcas guardadas."); } catch (e) { avisar(e.message); } }, "principal"))
+    : h("p", { class: "gris" }, "Plano compartido por tu cliente: solo lectura.");
+  dibuja(); refrescaNotas();
+  pon(vista, h("h2", {}, "Planos"), lado, h("h3", {}, actual.nombre), controles,
+    h("div", { class: "hoja-plano" }, c), h("p", {}, boton("Descargar imagen", () => h("a", { href: c.toDataURL("image/png"), download: "plano_con_fallas.png" }).click())), notas);
+}
+
+// ---------- navegación ----------
+const solicitudes = () => registros("Solicitudes", d => !d.obra_id, "No tienes solicitudes.");
+const mias = () => registros("Mis revisiones", () => true, "Todavía no guardas ningún daño.");
+const PANTALLAS = { inicio, acceso, constructora, reportar, mias, planos, solicitudes, obras, resumen, equipo, empresa: datosEmpresa };
+const MENUS = {
+  visitante: [["inicio", "Inicio"], ["reportar", "Cámara"], ["constructora", "Soy constructora"]],
+  particular: [["reportar", "Reportar"], ["mias", "Mis revisiones"], ["planos", "Mis planos"]],
+  supervisor: [["solicitudes", "Solicitudes"], ["obras", "Obras"], ["planos", "Planos"], ["reportar", "Cámara"]],
+  dueno: [["resumen", "Resumen"], ["solicitudes", "Solicitudes"], ["obras", "Obras"], ["planos", "Planos"], ["reportar", "Cámara"], ["equipo", "Equipo"], ["empresa", "Empresa"]],
+};
+
+async function pintar() {
+  apagarCamara();
+  if (dialogo.open) dialogo.close();
+  const menu = MENUS[yo?.rol || "visitante"];
+  let ruta = location.hash.slice(1);
+  const permitidas = [...menu.map(m => m[0]), ...(yo ? [] : ["acceso"])];
+  if (!permitidas.includes(ruta)) ruta = menu[0][0];
+  $("#menu").replaceChildren(...menu.map(([r, t]) => h("a", { href: `#${r}`, class: r === ruta ? "on" : "" }, t)));
+  $("#cuenta").replaceChildren(yo
+    ? h("div", { class: "fila" }, h("span", { class: "gris" }, yo.nombre), boton("Salir", async () => { await api("/api/salir", {}); yo = null; location.hash = "inicio"; pintar(); }))
+    : h("a", { class: "boton principal", href: "#acceso" }, "Entrar"));
+  try { await PANTALLAS[ruta](); }
+  catch (e) { pon(vista, h("p", { class: "caja error" }, e.message)); }
+}
+
+addEventListener("hashchange", pintar);
+const primero = await api("/api/yo");
+({ usuario: yo, estados: ESTADOS, danos: DANOS } = primero);
+pintar();
