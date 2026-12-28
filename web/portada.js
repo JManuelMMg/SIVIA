@@ -25,17 +25,31 @@ export function animarPortada(raiz) {
     ["Un fierro a la vista.", "Aléjate de la zona y pide revisión."],
     ["Un bache en tu calle.", "Junta la hoja y llévala a tu municipio."],
     ["Todo queda con folio.", "Tú decides a quién llamar."]];
-  for (let i = 0; i < 14; i++) arcos.append(document.createElement("i"));
-  let dichoActual = 0;
+  // Los arcos se dibujan en un solo lienzo: mover una docena de capas grandes trababa la página.
+  const lapiz = arcos.getContext("2d");
+  let dichoActual = 0, ultimo = -1;
   function hondura() {
-    const p = quieto.matches ? 0 : acota(-tunel.getBoundingClientRect().top / (tunel.offsetHeight - innerHeight || 1));
-    [...arcos.children].forEach((a, i) => {
-      const z = ((i * 260 + p * 2600) % 3640) - 3000;
-      a.style.transform = `translateZ(${z}px)`;
-      a.style.opacity = acota((z + 3000) / 900) * acota((560 - z) / 300);
-    });
+    const caja = tunel.getBoundingClientRect();
+    if (caja.bottom < 0 || caja.top > innerHeight) return;     // fuera de la vista no se gasta nada
+    const p = quieto.matches ? 0 : acota(-caja.top / (tunel.offsetHeight - innerHeight || 1));
+    const ancho = arcos.clientWidth, alto = arcos.clientHeight;
+    if (arcos.width !== ancho || arcos.height !== alto) { arcos.width = ancho; arcos.height = alto; ultimo = -1; }
+    if (p === ultimo) return;
+    ultimo = p;
+    lapiz.clearRect(0, 0, ancho, alto);
+    lapiz.strokeStyle = "#dfe8ef";
+    const base = Math.min(ancho * 0.92, 760) / 2;
+    const lejos = Array.from({ length: 14 }, (_, i) => ((i * 260 + p * 2600) % 3640) - 3000).sort((a, b) => a - b);
+    for (const z of lejos) {
+      const k = 700 / (700 - z), alfa = acota((z + 3000) / 900) * acota((560 - z) / 300);
+      if (!alfa) continue;
+      lapiz.globalAlpha = alfa;
+      lapiz.lineWidth = 30 * k;
+      lapiz.beginPath();
+      lapiz.arc(ancho / 2, alto / 2, (base - 15) * k, 0, Math.PI * 2);
+      lapiz.stroke();
+    }
     aro.style.transform = `rotateY(${p * 720}deg) rotateX(${18 + p * 24}deg)`;
-    aro.style.setProperty("--g", `${p * 540}deg`);
     const n = Math.min(DICHOS.length - 1, Math.floor(p * DICHOS.length));
     if (n !== dichoActual) { dichoActual = n; dicho[0].textContent = DICHOS[n][0]; dicho[1].textContent = DICHOS[n][1]; }
   }

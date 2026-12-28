@@ -110,7 +110,7 @@ function inicio() {
     h("section", { class: "tunel" },
       h("div", { class: "boca", "data-t": "escena" },
         h("h1", {}, "Ve el daño antes de que crezca"),
-        h("div", { class: "hondo", "aria-hidden": "true" }, h("div", { class: "arcos" }), h("div", { class: "aro" })),
+        h("div", { class: "hondo", "aria-hidden": "true" }, h("canvas", { class: "arcos" }), h("div", { class: "aro" })),
         h("div", { class: "pie" },
           h("p", { class: "dicho" }, h("b", {}, "Baja para recorrerlo."), h("span", {}, "Registra el daño y síguelo hasta que quede reparado.")),
           h("p", { class: "fila", "data-t": "empezar" }, ir("Reportar en casa o edificio", "edif", "principal"), ir("Reportar en la calle", "vial")),
