@@ -4,7 +4,7 @@ let rolActual = () => "visitante", contacto = () => "", paso = null;
 
 const AYUDA = ["", "#abre", "¿Dudas?", "Pregúntale a Siv; te lleva a cada función."];
 const TOUR = {
-  visitante: [["inicio", "[data-t=escena]", "Recorre el túnel", "Baja despacio: cada tramo te muestra algo que puedes registrar."],
+  visitante: [["inicio", "[data-t=escena]", "Recorre el túnel", "Baja despacio: cada tramo te muestra una pantalla de SIVIA."],
     ["inicio", "[data-t=empezar]", "Empieza aquí", "Puedes probar la cámara sin cuenta; para guardar, crea una."], AYUDA],
   particular: [["mias", "[data-t=foto]", "Toma la foto", "Desde aquí reportas: foto, qué ves y dónde."],
     ["mias", "[data-t=orbita]", "Tus revisiones en órbita", "Pasa el cursor para detenerlas, arrástralas para girar y toca una para abrirla."],

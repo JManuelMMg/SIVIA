@@ -1,6 +1,6 @@
 // Permite instalar SIVIA y abrirla sin conexión. Solo guarda la página: nunca datos (/api) ni fotos (/archivos).
 const CAJA = "sivia-1";
-const PAGINA = ["/", "/app.js", "/guia.js", "/portada.js", "/orbita.js", "/medidor.js", "/estilo.css", "/icono.png", "/logo.png"];
+const PAGINA = ["/", "/app.js", "/guia.js", "/portada.js", "/muestras.js", "/orbita.js", "/medidor.js", "/estilo.css", "/icono.png", "/logo.png"];
 
 self.addEventListener("install", e => e.waitUntil(caches.open(CAJA).then(c => c.addAll(PAGINA)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(

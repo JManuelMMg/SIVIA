@@ -1,6 +1,7 @@
 // Pantallas de SIVIA. Todo el texto entra con textContent; los permisos los decide el servidor.
 import { cerrarTutorial, iniciarGuia, tutorialSiEsNuevo } from "/guia.js";
 import { animarPortada } from "/portada.js";
+import { celular, TRAMOS, ROLES_MUESTRA } from "/muestras.js";
 import { montarOrbita } from "/orbita.js";
 import { montarMedidor, REFERENCIAS } from "/medidor.js";
 
@@ -175,15 +176,26 @@ function inicio() {
   const dice = (texto, n, mio) => h("p", { class: `globo-chat${mio ? " mio" : ""}`, style: `--n:${n}` }, texto);
   const duda = (pregunta, respuesta) => h("details", {}, h("summary", {}, pregunta), h("p", {}, respuesta));
 
+  // Recorrido por las pantallas de cada tipo de cuenta, sin iniciar sesión.
+  const muestra = h("div", { class: "muestra" }), pestanas = ROLES_MUESTRA.map(r => boton(r.nombre, () => mostrar(r)));
+  function mostrar(r) {
+    pestanas.forEach((b, i) => b.setAttribute("aria-pressed", String(ROLES_MUESTRA[i] === r)));
+    pon(muestra, h("div", {}, h("h3", {}, r.titulo), h("ul", {}, r.puntos.map(p => h("li", {}, p))), enlace(r.accion, r.ruta, "principal")), celular(r.html, "suelto"));
+  }
+  mostrar(ROLES_MUESTRA[0]);
+
   const raiz = h("div", { class: "portada" },
     h("section", { class: "tunel" },
       h("div", { class: "boca", "data-t": "escena" },
         h("h1", {}, "Ve el daño antes de que crezca"),
-        h("div", { class: "hondo", "aria-hidden": "true" }, h("canvas", { class: "arcos" }), h("div", { class: "aro" })),
+        h("div", { class: "hondo", "aria-hidden": "true" }, h("canvas", { class: "arcos" }), celular(TRAMOS[0][2])),
         h("div", { class: "pie" },
-          h("p", { class: "dicho" }, h("b", {}, "Foto, folio y seguimiento."), h("span", {}, "Registra un daño en tres pasos y pide cotización a una constructora revisada. Gratis para ti.")),
+          h("p", { class: "dicho" }, h("b", {}, TRAMOS[0][0]), h("span", {}, TRAMOS[0][1])),
           h("p", { class: "fila", "data-t": "empezar" }, ir("Reportar en casa o edificio", "edif", "principal"), ir("Reportar en la calle", "vial")),
           h("p", {}, h("a", { href: "#constructora" }, "¿Eres constructora? Regístrala aquí"))))),
+    h("section", { class: "por-dentro" }, h("h2", {}, "Así se ve por dentro"),
+      h("p", { class: "gris" }, "Elige quién eres. Son pantallas de ejemplo, con datos inventados."),
+      h("div", { class: "pestanas", role: "group", "aria-label": "Tipo de cuenta" }, pestanas), muestra),
     h("section", { class: "charla-siv" }, siv(),
       dice("Hola, soy Siv. ¿Viste algo raro en tu casa o en tu calle?", 0),
       dice("Sí, una grieta en la sala.", 1, true),

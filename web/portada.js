@@ -1,7 +1,9 @@
 // Movimiento de la portada, ligado al desplazamiento. Sin librerías.
-//  · .tunel: al bajar se atraviesan arcos y cambia la frase.
+//  · .tunel: al bajar se atraviesan arcos y cambian la frase y la pantalla del celular.
 //  · .recorrido: al bajar, las etapas avanzan de lado (en celular o con movimiento reducido se deslizan con el dedo).
 //  · .cinta: dos renglones que corren en sentidos opuestos.
+import { TRAMOS } from "/muestras.js";
+
 export function animarPortada(raiz) {
   const sec = raiz.querySelector(".recorrido"), pista = sec.querySelector(".pista"), barra = sec.querySelector(".hecho");
   const etapas = [...pista.children], cintas = [...raiz.querySelectorAll(".cinta > div")];
@@ -18,13 +20,8 @@ export function animarPortada(raiz) {
     });
   };
   const acota = v => Math.min(1, Math.max(0, v));
-  const tunel = raiz.querySelector(".tunel"), arcos = tunel.querySelector(".arcos"), aro = tunel.querySelector(".aro");
+  const tunel = raiz.querySelector(".tunel"), arcos = tunel.querySelector(".arcos"), aparato = tunel.querySelector(".celular"), pantalla = aparato.querySelector(".pantalla");
   const dicho = [tunel.querySelector(".dicho b"), tunel.querySelector(".dicho span")];
-  const DICHOS = [[dicho[0].textContent, dicho[1].textContent],
-    ["Una grieta.", "Anota cuánto mide y mira si crece."],
-    ["Un fierro a la vista.", "Aléjate de la zona y pide revisión."],
-    ["Un bache en tu calle.", "Junta la hoja y llévala a tu municipio."],
-    ["Todo queda con folio.", "Comparte el avance con un enlace."]];
   // Los arcos se dibujan en un solo lienzo: mover una docena de capas grandes trababa la página.
   const lapiz = arcos.getContext("2d");
   let dichoActual = 0, ultimo = -1;
@@ -50,9 +47,9 @@ export function animarPortada(raiz) {
       lapiz.arc(ancho / 2, alto / 2, (base - 15) * k, 0, Math.PI * 2);
       lapiz.stroke();
     }
-    aro.style.transform = `rotateY(${p * 720}deg) rotateX(${18 + p * 24}deg)`;
-    const n = Math.min(DICHOS.length - 1, Math.floor(p * DICHOS.length));
-    if (n !== dichoActual) { dichoActual = n; dicho[0].textContent = DICHOS[n][0]; dicho[1].textContent = DICHOS[n][1]; }
+    const n = Math.min(TRAMOS.length - 1, Math.floor(p * TRAMOS.length));
+    aparato.style.transform = `rotateY(${Math.sin(p * Math.PI * 2 * TRAMOS.length) * 14}deg)`;
+    if (n !== dichoActual) { dichoActual = n; dicho[0].textContent = TRAMOS[n][0]; dicho[1].textContent = TRAMOS[n][1]; pantalla.innerHTML = TRAMOS[n][2]; }
   }
   let pendiente = false, sobra = 0;
 

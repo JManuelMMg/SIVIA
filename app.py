@@ -31,7 +31,7 @@ CLASE_A_DANO = {"alcantarilla_riesgo": "Coladera sin tapa", "alcantarilla_tapada
                 "arbol_riesgo": "Árbol o poste por caer", "dano_pavimento": "Bache"}
 WEB = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
        "/orbita.js": ("orbita.js", "text/javascript"), "/guia.js": ("guia.js", "text/javascript"), "/portada.js": ("portada.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css"),
-       "/medidor.js": ("medidor.js", "text/javascript"), "/sw.js": ("sw.js", "text/javascript"),
+       "/muestras.js": ("muestras.js", "text/javascript"), "/medidor.js": ("medidor.js", "text/javascript"), "/sw.js": ("sw.js", "text/javascript"),
        "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
        "/icono-192.png": ("icono-192.png", "image/png"), "/icono-512.png": ("icono-512.png", "image/png"),
        "/logo.png": ("logo.png", "image/png"), "/icono.png": ("icono.png", "image/png")}
