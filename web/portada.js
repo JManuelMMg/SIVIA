@@ -24,7 +24,7 @@ export function animarPortada(raiz) {
     ["Una grieta.", "Anota cuánto mide y mira si crece."],
     ["Un fierro a la vista.", "Aléjate de la zona y pide revisión."],
     ["Un bache en tu calle.", "Junta la hoja y llévala a tu municipio."],
-    ["Todo queda con folio.", "Tú decides a quién llamar."]];
+    ["Todo queda con folio.", "Comparte el avance con un enlace."]];
   // Los arcos se dibujan en un solo lienzo: mover una docena de capas grandes trababa la página.
   const lapiz = arcos.getContext("2d");
   let dichoActual = 0, ultimo = -1;

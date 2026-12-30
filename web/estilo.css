@@ -264,3 +264,46 @@ details{background:var(--vidrio);backdrop-filter:blur(14px);border:1px solid var
 .pie button.principal{background:linear-gradient(135deg,#b9542c,#94401f);border-color:#ffffff59;color:#fff}
 .concepto{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;align-items:center;margin-bottom:8px}
 @media(max-width:620px){.concepto{grid-template-columns:1fr 1fr}.concepto input[name=concepto]{grid-column:1/-1}}
+
+/* ===== Madurez: toque cómodo, opciones, guía de cámara, medidor, embudo y páginas públicas ===== */
+button,.boton,input:not([type=radio],[type=checkbox]),select{min-height:44px}
+.boton{display:inline-flex;align-items:center;justify-content:center}
+#menu a{min-height:40px;display:inline-flex;align-items:center}
+.nota{border-left:4px solid var(--oro)}p.nota:not(.caja){padding-left:12px}
+.grupo{margin:0 0 16px}.grupo>b{display:block;margin-bottom:6px}
+.opciones{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.grupo .opciones{margin:0}
+.opcion{position:relative;margin:0;font-weight:500}
+.opcion input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.opcion span{display:flex;align-items:center;min-height:44px;padding:6px 16px;border:1px solid #2c303440;border-radius:999px;background:#ffffffc7}
+.opcion input:hover+span{border-color:var(--terra)}
+.opcion input:checked+span{background:var(--antracita);border-color:var(--antracita);color:#fff}
+.opcion input:focus-visible+span{outline:3px solid var(--oro);outline-offset:2px}
+.consejos{text-align:left;padding:20px;max-width:360px}.consejos ol{margin:8px 0 0;padding-left:20px}
+.guia{position:absolute;inset:8% 10%;border:2px dashed #ffffffb3;border-radius:18px;pointer-events:none;display:flex;align-items:flex-end;justify-content:center}
+.guia span{background:#16181acc;color:#fff;border-radius:999px;padding:4px 14px;margin-bottom:10px;font-size:14px}
+.folio{font:600 clamp(34px,9vw,46px)/1.1 var(--titulo);color:var(--terra2);margin:0 0 10px}
+.listo{text-align:center}.pila{display:grid;gap:10px;margin:18px 0}
+.ruta{list-style:none;padding:0;margin:14px 0}
+.ruta li{position:relative;padding:5px 0 5px 30px;color:var(--gris)}
+.ruta li::before{content:"";position:absolute;left:4px;top:11px;width:14px;height:14px;box-sizing:border-box;border-radius:50%;border:2px solid #a9a69f}
+.ruta li.hecho{color:var(--tinta)}.ruta li.hecho::before{background:var(--e);border-color:var(--e)}
+.eleccion{border:1px solid var(--linea);border-radius:18px;padding:12px 16px}.eleccion>span,.eleccion>a{display:block;font-weight:400}
+.eleccion:has(input:checked){border-color:var(--terra2);background:#fff}
+.etiqueta{background:var(--piedra);border-radius:999px;padding:3px 12px;font-size:14px}
+figure{margin:0}figure img{display:block;width:100%;height:190px;object-fit:cover;border-radius:16px}figcaption{padding:8px 2px}
+.galeria{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));margin-bottom:14px}.galeria img{height:100px}
+.aparte{margin-top:28px}.bloque{margin:18px 0}
+.cuatro{grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));margin-bottom:18px}
+.cifra{color:inherit;text-decoration:none}.cifra b{font-size:clamp(28px,3.4vw,40px)}a.cifra:hover{border-color:var(--terra)}
+.tramo{display:grid;grid-template-columns:110px 1fr 92px;gap:12px;align-items:center;padding:5px 0}
+.tramo i{height:14px;border-radius:999px;background:linear-gradient(90deg,var(--terra) var(--v),var(--piedra) 0)}.tramo b{text-align:right}
+.filtros{margin-bottom:14px}.filtros input{flex:2;min-width:200px;width:auto}.filtros select{flex:1;min-width:150px;width:auto}
+.medidor{position:relative}.medidor canvas:first-child{display:block;width:100%;touch-action:none;cursor:crosshair;border-radius:14px}
+.lupa{position:absolute;right:8px;top:8px;width:120px;height:120px;border-radius:50%;border:3px solid #fff;box-shadow:0 6px 20px #0006;pointer-events:none}
+.resultado{font-weight:600}
+@media(max-width:800px){.tablero{grid-template-columns:1fr}.columna{min-height:0}.pie .fila button{flex:1 1 100%}}
+@media(max-width:480px){.tramo{grid-template-columns:86px 1fr 80px;gap:8px}.pasos3 b{font-size:11px;letter-spacing:0;padding:9px 4px}.caja{padding:18px}}
+.fila>label.boton{margin:0}
+@media(max-width:800px){#abre{right:10px;bottom:10px;padding:6px;font-size:0;gap:0}#abre .siv{--t:44px}.boca .pie{margin-bottom:34px}}
+dialog>button{margin:0 8px 10px 0}dialog>h3{margin-top:18px}dialog>.fotos{margin-bottom:14px}
+@media(max-width:800px){.cuatro{grid-template-columns:1fr 1fr;gap:12px}}

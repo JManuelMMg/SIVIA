@@ -2,10 +2,12 @@
 import { cerrarTutorial, iniciarGuia, tutorialSiEsNuevo } from "/guia.js";
 import { animarPortada } from "/portada.js";
 import { montarOrbita } from "/orbita.js";
+import { montarMedidor, REFERENCIAS } from "/medidor.js";
 
 const $ = s => document.querySelector(s);
 const vista = $("#vista"), dialogo = $("#dialogo");
-let yo = null, ESTADOS = [], DANOS = {}, AVISO = {}, camara = null, inicioCat = "edif";
+let yo = null, ESTADOS = [], DANOS = {}, AVISO = {}, ESPECIALIDADES = [], camara = null, inicioCat = "edif";
+let borrador = null;   // foto tomada sin cuenta: se conserva mientras la persona se registra
 
 function h(etiqueta, props = {}, ...hijos) {
   const e = document.createElement(etiqueta);
@@ -24,6 +26,20 @@ const boton = (texto, onclick, clase) => h("button", { type: "button", onclick, 
 const campo = (texto, control) => h("label", {}, texto, control);
 const entrada = (nombre, props = {}) => h("input", { name: nombre, ...props });
 const lista = (nombre, pares, props = {}) => h("select", { name: nombre, ...props }, pares.map(([v, t]) => h("option", { value: v }, t)));
+// Opciones que se tocan en vez de una lista desplegable. Se usa igual que un <select>: .value y evento change.
+function opciones(nombre, pares, etiqueta) {
+  const caja = h("div", { class: "opciones", role: "radiogroup", "aria-label": etiqueta });
+  const llenar = (nuevos, valor = "") => caja.replaceChildren(...nuevos.map(([v, t]) => h("label", { class: "opcion" }, entrada(nombre, { type: "radio", value: v, checked: v === valor }), h("span", {}, t))));
+  Object.defineProperty(caja, "value", {
+    get: () => caja.querySelector("input:checked")?.value || "",
+    set: v => caja.querySelectorAll("input").forEach(i => { i.checked = i.value === v; }),
+  });
+  llenar(pares);
+  return Object.assign(caja, { llenar });
+}
+const casillas = (nombre, valores, puestas = []) => h("div", { class: "opciones" }, valores.map(v => h("label", { class: "opcion" }, entrada(nombre, { type: "checkbox", value: v, checked: puestas.includes(v) }), h("span", {}, v))));
+const marcadas = (f, nombre) => [...f.querySelectorAll(`[name=${nombre}]:checked`)].map(i => i.value);
+const grupo = (texto, control) => h("div", { class: "grupo" }, h("b", {}, texto), control);
 const nivel = u => h("span", { class: `nivel ${u}` }, { urgente: "Urgente", pronto: "Pronto", espera: "Puede esperar" }[u]);
 const pesos = n => Number(n).toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
 const empresa = () => yo && (yo.rol === "supervisor" || yo.rol === "dueno");
@@ -112,7 +128,7 @@ function inicio() {
         h("h1", {}, "Ve el daño antes de que crezca"),
         h("div", { class: "hondo", "aria-hidden": "true" }, h("canvas", { class: "arcos" }), h("div", { class: "aro" })),
         h("div", { class: "pie" },
-          h("p", { class: "dicho" }, h("b", {}, "Baja para recorrerlo."), h("span", {}, "Registra el daño y síguelo hasta que quede reparado.")),
+          h("p", { class: "dicho" }, h("b", {}, "Foto, folio y seguimiento."), h("span", {}, "Registra un daño en tres pasos y pide cotización a una constructora revisada. Gratis para ti.")),
           h("p", { class: "fila", "data-t": "empezar" }, ir("Reportar en casa o edificio", "edif", "principal"), ir("Reportar en la calle", "vial")),
           h("p", {}, h("a", { href: "#constructora" }, "¿Eres constructora? Regístrala aquí"))))),
     h("section", { class: "charla-siv" }, siv(),
@@ -129,7 +145,7 @@ function inicio() {
     h("section", { class: "perfiles" },
       h("h2", {}, "Para quién es"),
       perfil("casa", "Para tu casa", "Cada daño con su foto, y tú decides a quién llamar.",
-        ["Mide si una grieta crece", "Pide cotización sin dar tu teléfono hasta que acepten", "Imprime la hoja o guárdala en PDF"], ir("Revisar mi casa", "edif", "principal")),
+        ["Mide si una grieta crece, con una moneda como regla", "Pide cotización sin dar tu teléfono hasta que acepten", "Imprime la hoja o guárdala en PDF"], ir("Revisar mi casa", "edif", "principal")),
       perfil("obra", "Para constructoras", "Las solicitudes de tu zona, ordenadas por urgencia.",
         ["Cotiza desde el mismo registro", "Lleva tus obras y la foto del después", "Da acceso a tus supervisores"], enlace("Ver qué incluye", "ventas", "principal")),
       perfil("calle", "Para tu calle", "Junta el reporte y llévalo a tu municipio.",
@@ -149,7 +165,12 @@ async function entrar(datos, ruta) {
   const r = await api(ruta, datos);
   if (r.doble) return doblePaso(datos);
   yo = r;
-  location.hash = primera();
+  seguir();
+}
+
+// Después de entrar o confirmar: a terminar lo que dejó a medias, o a su pantalla principal.
+function seguir() {
+  location.hash = borrador && yo.rol === "particular" ? "reportar" : primera();
   pintar();
 }
 
@@ -165,10 +186,10 @@ function cuentaNueva() {
   return [campo("Tu nombre", entrada("nombre", { required: "", autocomplete: "name" })), campo("Correo", entrada("correo", { type: "email", required: "", autocomplete: "email" })), clave()];
 }
 const conAviso = d => ({ ...d, acepta_aviso: d.acepta_aviso === "on" });
-const casillaAviso = () => h("label", {}, entrada("acepta_aviso", { type: "checkbox", required: "" }), "He leído y acepto el ", h("a", { href: "#privacidad", target: "_blank" }, "aviso de privacidad"), ".");
+const casillaAviso = () => h("label", {}, entrada("acepta_aviso", { type: "checkbox", required: "" }), "He leído y acepto el ", h("a", { href: "#privacidad", target: "_blank" }, "aviso de privacidad"), " y las ", h("a", { href: "#condiciones", target: "_blank" }, "condiciones de uso"), ".");
 
 function acceso() {
-  pon(vista, h("img", { class: "logo", src: "/logo.png", alt: "SIVIA, Sistema Inteligente de Vigilancia de Infraestructura y Anomalías" }), h("div", { class: "rej" },
+  pon(vista, borrador ? h("p", { class: "caja nota", role: "status" }, "Tu foto sigue aquí: al entrar o crear tu cuenta continúas donde te quedaste.") : null, h("img", { class: "logo", src: "/logo.png", alt: "SIVIA, Sistema Inteligente de Vigilancia de Infraestructura y Anomalías" }), h("div", { class: "rej" },
     h("section", { class: "caja" }, h("h2", {}, "Entrar"),
       formulario([campo("Correo", entrada("correo", { type: "email", required: "", autocomplete: "username" })), campo("Contraseña", entrada("clave", { type: "password", required: "", autocomplete: "current-password" }))], "Entrar", d => entrar(d, "/api/entrar")), h("p", {}, h("a", { href: "#recuperar" }, "Olvidé mi contraseña"))),
     h("section", { class: "caja" }, h("h2", {}, "Crear cuenta personal"), h("p", { class: "gris" }, "Para guardar tus daños y pedir ayuda."),
@@ -195,11 +216,30 @@ function ventas() {
 }
 
 function constructora() {
+  const titulos = ["1 · Tu empresa", "2 · Dónde y qué", "3 · Tu cuenta"].map(t => h("b", {}, t));
+  const pasos = [
+    [campo("Nombre de la empresa", entrada("empresa", { required: "", autocomplete: "organization" })), campo("Teléfono de la empresa", entrada("telefono", { type: "tel", required: "" })),
+      campo("RFC (puedes agregarlo después)", entrada("rfc", { maxlength: "15", autocapitalize: "characters" }))],
+    [campo("Estado", lista("estado", ESTADOS.map(e => [e, e]))), campo("Municipios donde trabajas (separados por comas)", entrada("municipios", { required: "", placeholder: "Zapopan, Guadalajara" })),
+      grupo("Trabajos que haces", casillas("especialidades", ESPECIALIDADES))],
+    [...cuentaNueva(), casillaAviso()]].map(c => h("div", {}, c));
+  let va = 0;
+  const f = formulario(pasos, "Registrar", d => entrar({ ...conAviso(d), especialidades: marcadas(f, "especialidades") }, "/api/alta-constructora"));
+  const ok = f.lastChild, atras = boton("Atrás", () => ir(va - 1)), sigue = boton("Siguiente", () => valido() && ir(va + 1), "principal");
+  const valido = () => [...pasos[va].querySelectorAll("input,select")].every(i => i.reportValidity());
+  const ir = n => {
+    va = n;
+    pasos.forEach((p, i) => { p.hidden = i !== n; });
+    titulos.forEach((t, i) => t.classList.toggle("on", i === n));
+    atras.hidden = !n; sigue.hidden = n === 2; ok.hidden = n !== 2;
+  };
+  f.append(h("div", { class: "fila entre" }, atras, sigue, ok));
+  // Enter en los primeros pasos avanza en vez de enviar a medias
+  f.addEventListener("keydown", e => { if (e.key === "Enter" && va < 2 && e.target.matches("input")) { e.preventDefault(); sigue.click(); } });
+  ir(0);
   pon(vista, h("section", { class: "caja estrecha" }, h("h2", {}, "Registra tu constructora"),
-    h("p", { class: "gris" }, "Revisamos tu constancia fiscal y tu teléfono antes de mostrarte a los clientes."),
-    formulario([campo("Nombre de la empresa", entrada("empresa", { required: "" })), campo("Estado", lista("estado", ESTADOS.map(e => [e, e]))),
-      campo("Municipios donde trabajas (separados por comas)", entrada("municipios", { required: "" })), campo("Teléfono de la empresa", entrada("telefono", { type: "tel", required: "" })), ...cuentaNueva(), casillaAviso()],
-      "Registrar", d => entrar(conAviso(d), "/api/alta-constructora"))));
+    h("p", { class: "gris" }, "Son tres pasos. Después subes fotos de tus trabajos y revisamos tus datos antes de mostrarte a los clientes."),
+    h("div", { class: "pasos3" }, titulos), f));
 }
 
 function confirmar() {
@@ -208,8 +248,7 @@ function confirmar() {
     formulario([campo("Código", entrada("codigo", { required: "", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6" }))], "Confirmar", async d => {
       yo = await api("/api/confirmar", d);
       avisar("Correo confirmado.");
-      location.hash = primera();
-      pintar();
+      seguir();
     }),
     h("p", {}, boton("Enviar otro código", async () => {
       try { await api("/api/reenviar", {}); avisar("Código enviado. Revisa tu correo."); } catch (e) { avisar(e.message); }
@@ -238,10 +277,11 @@ function privacidad() {
   const punto = (titulo, ...textos) => [h("h3", {}, titulo), ...textos.map(t => h("p", {}, t))];
   pon(vista, h("article", { class: "caja" }, h("h2", {}, "Aviso de privacidad"),
     punto("Responsable", `${AVISO.responsable || falta}, con domicilio en ${AVISO.domicilio || falta}, es responsable de tus datos personales conforme a la Ley Federal de Protección de Datos Personales en Posesión de los Particulares.`),
-    punto("Qué datos tratamos", "Nombre, correo, contraseña (guardada cifrada), teléfono cuando pides una revisión, las fotos y planos que subes, la ubicación que escribes (estado, municipio y referencia) y las medidas, notas y cotizaciones de cada registro.",
+    punto("Qué datos tratamos", "Nombre, correo, contraseña (guardada cifrada), teléfono cuando pides una revisión, las fotos y planos que subes, la ubicación que escribes (estado, municipio y referencia) y las medidas, notas y cotizaciones de cada registro. De las constructoras, también su RFC, teléfono y fotos de sus trabajos.",
       "No pedimos datos sensibles. Al tomar fotos evita que salgan personas, placas o documentos. A las fotos les quitamos los metadatos, incluida la posición GPS."),
-    punto("Para qué", "Para crear y proteger tu cuenta, guardar y dar seguimiento a tus registros, y ponerte en contacto con la constructora que tú elijas. Si pides una demostración, usamos tu nombre, empresa, teléfono y correo solo para contactarte. Las calificaciones que escribas se muestran sin tu nombre a otros clientes. No usamos tus datos para publicidad de terceros."),
+    punto("Para qué", "Para crear y proteger tu cuenta, guardar y dar seguimiento a tus registros, y ponerte en contacto con la constructora que tú elijas. Si pides una demostración, usamos tu nombre, empresa, teléfono y correo solo para contactarte. El RFC sirve para comprobar a la empresa y solo lo ven su dueño y el administrador. Contamos cuántas veces al día se abre la cámara, se toma una foto y se guarda un registro, sin saber de quién. Las calificaciones que escribas se muestran sin tu nombre a otros clientes. No usamos tus datos para publicidad de terceros."),
     punto("Con quién se comparten", "La constructora que elijas ve la foto, el municipio y el plano que adjuntes; tu teléfono y dirección, solo cuando acepta tu solicitud. Si alguien más reporta el mismo daño de calle, solo se muestra cuántas personas lo vieron.",
+      "Si compartes el enlace de seguimiento, quien lo tenga ve el folio, el tipo de daño, el municipio y el avance; puedes apagarlo cuando quieras. El perfil de una constructora aprobada, con sus fotos y calificaciones, es público.",
       "Usamos proveedores de base de datos, almacenamiento y correo que tratan los datos por nuestra cuenta, con servidores fuera de México. No vendemos tus datos."),
     punto("Tus derechos (ARCO)", `Puedes pedir acceso, rectificación, cancelación u oposición, o retirar tu consentimiento, escribiendo a ${AVISO.contacto || falta}. Indica tu nombre, el correo de tu cuenta y lo que pides.`),
     punto("Cuánto tiempo", "Conservamos tus datos mientras tu cuenta exista. Al cancelarla se borran, salvo lo que una ley obligue a guardar."),
@@ -249,19 +289,94 @@ function privacidad() {
     punto("Cambios", "Si este aviso cambia, lo publicaremos en esta página.")));
 }
 
+function condiciones() {
+  const punto = (titulo, ...textos) => [h("h3", {}, titulo), ...textos.map(t => h("p", {}, t))];
+  pon(vista, h("article", { class: "caja" }, h("h2", {}, "Condiciones de uso"),
+    punto("Qué es SIVIA", "Una herramienta para registrar daños visibles, darles seguimiento y ponerte en contacto con constructoras. No es un dictamen: solo un ingeniero puede evaluar la seguridad de una construcción. En una emergencia llama al 911."),
+    punto("Las sugerencias pueden fallar", "En fotos de calle, SIVIA sugiere el tipo de daño y puede equivocarse o no ver nada. La medida de una grieta con foto es aproximada. Tú confirmas lo que se guarda."),
+    punto("Tu cuenta", "Da datos verdaderos, cuida tu contraseña y no compartas tu cuenta."),
+    punto("Lo que subes", "Sube solo fotos y planos que puedas usar, y evita que salgan personas, placas o documentos. Siguen siendo tuyos; nos permites guardarlos y mostrarlos a quien tú elijas. Podemos borrar contenido denunciado y dar de baja cuentas que lo suban."),
+    punto("Constructoras", "Revisamos sus datos antes de mostrarlas, pero eso no garantiza su trabajo. El contrato, el precio, el pago y la garantía son entre tú y la constructora; SIVIA no cobra ni interviene en ese pago. Pide factura y referencias.",
+      "Quien se registra como constructora declara que puede representarla y que sus fotos son de trabajos propios."),
+    punto("Calificaciones", "Solo califica quien recibió un trabajo atendido dentro de SIVIA. No se aceptan insultos ni datos personales."),
+    punto("Calle pública", "La repara la autoridad. SIVIA prepara la hoja con folio, pero no la entrega por ti ni asegura una respuesta."),
+    punto("Costo y disponibilidad", "Hoy el uso es gratuito. Si eso cambia para las constructoras, se avisará antes y nadie pagará sin aceptarlo. El servicio puede interrumpirse."),
+    punto("Dudas", `Escribe a ${AVISO.contacto || "[contacto por completar]"}. Si estas condiciones cambian, se publicarán aquí.`)));
+}
+
+// ---------- páginas públicas ----------
+const PASOS_VIALES = ["guardado", "entregado", "atendido", "cerrado"];
+
+async function seguirEnlace(clave) {
+  const s = await api(`/api/seguimiento/${encodeURIComponent(clave || "x")}`);
+  const pasos = s.categoria === "vial" ? PASOS_VIALES : ETAPAS, va = pasos.indexOf(s.paso);
+  const fecha = p => p === "guardado" ? s.creado : s.historial.findLast(x => x.paso === p)?.fecha;
+  pon(vista, h("section", { class: "caja estrecha" }, h("p", { class: "gris" }, "Seguimiento"), h("p", { class: "folio" }, s.folio),
+    h("p", {}, `${s.dano} · ${s.municipio}, ${s.estado}`),
+    h("ol", { class: "ruta" }, pasos.map((p, i) => h("li", { class: i <= va ? "hecho" : "" }, h("b", {}, PASOS[p]), i <= va && fecha(p) ? h("span", { class: "gris" }, ` ${fecha(p)}`) : null))),
+    h("p", { class: "gris" }, "Este enlace muestra solo el avance. No incluye la foto, la dirección ni datos de nadie."),
+    yo ? null : h("p", {}, h("a", { class: "boton principal", href: "#reportar" }, "Reportar un daño"))));
+}
+
+const calificacion = e => e.estrellas ? `★ ${e.estrellas} (${e.opiniones})` : "Sin calificaciones todavía";
+async function perfilPublico(id) {
+  const e = await api(`/api/constructoras/${Number(id) || 0}`);
+  pon(vista, h("section", { class: "caja" }, h("div", { class: "fila entre" }, h("h2", {}, e.nombre), h("span", { class: "nivel espera" }, "✓ Datos revisados por SIVIA")),
+    h("p", {}, `${calificacion(e)} · ${e.trabajos} trabajo(s) cerrado(s)${e.horas_respuesta != null ? ` · responde en ${espera(e.horas_respuesta)}` : ""}`),
+    h("p", { class: "gris" }, `Trabaja en ${e.municipios} (${e.estado})`),
+    e.especialidades.length ? h("p", { class: "fila" }, e.especialidades.map(x => h("span", { class: "etiqueta" }, x))) : null),
+    h("h3", { class: "aparte" }, "Trabajos anteriores"), e.fotos.length ? h("div", { class: "rej" }, e.fotos.map(f => h("figure", { class: "caja" }, h("img", { src: `/archivos/${f.foto}`, alt: f.titulo }), h("figcaption", {}, f.titulo)))) : h("p", { class: "caja gris" }, "Todavía no sube fotos."),
+    h("h3", { class: "aparte" }, "Opiniones de clientes"), e.resenas.length ? e.resenas.map(r => h("p", { class: "caja" }, `«${r}»`)) : h("p", { class: "caja gris" }, "Todavía no hay opiniones."));
+}
+const espera = horas => horas < 1 ? "menos de 1 hora" : horas < 48 ? `${Math.round(horas)} h` : `${Math.round(horas / 24)} días`;
+
+async function compartirTexto(titulo, texto, url) {
+  if (navigator.share) { try { await navigator.share({ title: titulo, text: texto, url }); return; } catch (e) { if (e.name === "AbortError") return; } }
+  try { await navigator.clipboard.writeText(url); avisar("Enlace copiado."); } catch { prompt("Copia el enlace:", url); }
+}
+const enlaceDe = clave => `${location.origin}/#seguir/${clave}`;
+async function compartir(d) {
+  const r = d.seguimiento ? d : await api(`/api/danos/${d.id}/compartir`, {});
+  await compartirTexto(`Seguimiento ${r.folio}`, `Seguimiento de ${r.folio}: ${r.dano}`, enlaceDe(r.seguimiento));
+  return r;
+}
+
 // ---------- reportar (cámara) ----------
+const contados = new Set();
+// Conteo anónimo del recorrido, una vez por visita. Si falla no pasa nada.
+function contar(paso) {
+  if (contados.has(paso) || empresa() || yo?.rol === "admin" || yo?.rol === "cuadrilla") return;
+  contados.add(paso);
+  api("/api/paso", { paso }).catch(() => {});
+}
+
+/** Avisa si la foto quedó demasiado oscura o quemada para verse bien. */
+async function revisarLuz(url) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const c = h("canvas", { width: 64, height: 48 }), g = c.getContext("2d");
+  g.drawImage(img, 0, 0, 64, 48);
+  const p = g.getImageData(0, 0, 64, 48).data;
+  let luz = 0;
+  for (let i = 0; i < p.length; i += 4) luz += (p[i] * 0.3 + p[i + 1] * 0.59 + p[i + 2] * 0.11) / (64 * 48);
+  return luz < 45 ? "La foto salió muy oscura. Si puedes, repítela con más luz." : luz > 235 ? "La foto salió muy clara. Si puedes, repítela sin el sol de frente." : "";
+}
+
 async function reportar() {
   let foto = null, obras = [];
   if (empresa()) obras = await api("/api/obras");
   const video = h("video", { autoplay: "", muted: "", playsinline: "" }), imagen = h("img", { alt: "Foto a registrar" });
-  const texto = h("p", {}, "Enciende la cámara o sube una foto."), marco = h("canvas", { class: "marco" });
+  const texto = h("div", { class: "consejos" }, h("b", {}, "Para que se vea bien"), h("ol", {}, h("li", {}, "Tómala de frente, a un metro más o menos."), h("li", {}, "Pon una moneda junto a la grieta: sirve para medirla."), h("li", {}, "Evita sombras fuertes y que salgan personas o placas."))), marco = h("canvas", { class: "marco" });
+  const guia = h("div", { class: "guia" }, h("span", {}, "De frente · con una moneda junto · sin sombras"));
+  const luz = h("p", { class: "nota", role: "status", hidden: "" });
   const visor = h("div", { class: "visor" }, texto);
   const sugerencia = h("p", { class: "gris", role: "status" });
   const repetido = h("div", { class: "fila" });
-  const cat = lista("categoria", [["edif", "Casa o edificio"], ["vial", "Calle"]]);
+  const cat = opciones("categoria", [["edif", "Casa o edificio"], ["vial", "Calle"]], "Dónde es el daño");
   cat.value = inicioCat;
-  const dano = lista("dano", []);
-  const llenaDanos = () => dano.replaceChildren(h("option", { value: "" }, "Elige qué ves"), ...Object.entries(DANOS).filter(([, d]) => d[1] === cat.value).map(([n]) => h("option", { value: n }, n)));
+  const dano = opciones("dano", [], "Qué ves");
+  const llenaDanos = () => dano.llenar(Object.entries(DANOS).filter(([, d]) => d[1] === cat.value).map(([n]) => [n, n]));
   llenaDanos();
 
   const poner = async url => {
@@ -269,22 +384,28 @@ async function reportar() {
     apagarCamara();
     imagen.src = url;
     visor.replaceChildren(imagen, marco);
-    encender.textContent = "Encender cámara";
+    encender.textContent = "Tomar otra";
+    contar("foto");
+    const falla = await revisarLuz(url).catch(() => "");
+    luz.textContent = falla;
+    luz.hidden = !falla;
+    avance();
     await analizar();
   };
   const analizar = async () => {
     marco.getContext("2d").clearRect(0, 0, marco.width, marco.height);
     if (!foto) return;
-    if (cat.value !== "vial") { sugerencia.textContent = "Todavía no detectamos daños en concreto de forma automática: elige tú lo que ves."; return; }
+    if (cat.value !== "vial") { sugerencia.textContent = "En casas y edificios lo eliges tú: toca abajo lo que más se parezca a lo que ves."; return; }
     sugerencia.textContent = "Analizando…";
     try {
       const r = await api("/api/detectar", { foto: sinPrefijo(foto) });
-      if (!r.disponible) sugerencia.textContent = "El análisis no está disponible: elige tú lo que ves.";
-      else if (!r.hallazgos.length) sugerencia.textContent = "No encontré daños en la foto. Si ves alguno, elígelo tú.";
+      if (!r.disponible) sugerencia.textContent = "El análisis no está disponible ahora. No pasa nada: toca lo que ves y continúa.";
+      else if (!r.hallazgos.length) sugerencia.textContent = "No reconocí el daño automáticamente. Pasa seguido: si tú lo ves, tócalo en «Qué ves» y continúa, o toma otra foto más de cerca.";
       else {
         const m = r.hallazgos.reduce((a, b) => (b.confianza > a.confianza ? b : a));
         dano.value = m.dano;
-        sugerencia.textContent = `Sugerencia: ${m.dano} (${Math.round(m.confianza * 100)} % de confianza). Puedes cambiarla.`;
+        avance();
+        sugerencia.textContent = `Parece: ${m.dano} (${Math.round(m.confianza * 100)} % de confianza). Si no es, toca el correcto.`;
         await imagen.decode();
         marco.width = imagen.naturalWidth; marco.height = imagen.naturalHeight;
         marco.style.objectFit = "contain";
@@ -304,7 +425,8 @@ async function reportar() {
     try {
       camara = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
       video.srcObject = camara;
-      visor.replaceChildren(video);
+      visor.replaceChildren(video, guia);
+      contar("camara");
       encender.textContent = "Tomar foto";
     } catch { sugerencia.textContent = "No pude abrir la cámara. Revisa el permiso o sube una foto."; }
   }, "principal");
@@ -332,6 +454,7 @@ async function reportar() {
   dano.onchange = municipio.onchange = estado.onchange = revisarRepetido;
   cat.onchange = () => { inicioCat = cat.value; llenaDanos(); repetido.replaceChildren(); analizar(); };
 
+  const nota = entrada("nota", { maxlength: "500", placeholder: "Desde cuándo está, si gotea, si creció…" });
   const marcas3 = ["1 · Foto", "2 · Qué ves", "3 · Dónde"].map(t => h("b", {}, t));
   const avance = () => { const va = !foto ? 0 : !dano.value ? 1 : 2; marcas3.forEach((m, i) => m.classList.toggle("on", i === va)); };
   visor.setAttribute("data-t", "visor");
@@ -340,25 +463,111 @@ async function reportar() {
   cat.addEventListener("change", avance);
   imagen.addEventListener("load", () => setTimeout(avance, 800));
   let datosFormulario;
+  const conservar = () => { borrador = foto ? { foto, cat: cat.value, dano: dano.value } : null; };
   if (yo?.rol === "cuadrilla" || yo?.rol === "admin") datosFormulario = h("p", { class: "gris" }, "Aquí puedes probar la cámara; los registros los crea tu supervisor.");
-  else if (!yo) datosFormulario = h("p", {}, "Para guardar el registro y darle seguimiento, ", h("a", { href: "#acceso" }, "entra o crea tu cuenta"), ".");
+  else if (!yo) datosFormulario = h("div", {}, h("p", {}, "Para guardarlo con folio y darle seguimiento necesitas una cuenta gratis. Tu foto se queda aquí mientras tanto."),
+    h("a", { class: "boton principal", href: "#acceso", onclick: conservar }, "Continuar"));
   else if (empresa() && !obras.length) datosFormulario = h("p", {}, "Primero ", h("a", { href: "#obras" }, "crea una obra"), " para guardar daños en ella.");
   else {
     const lugar = empresa()
       ? [campo("Obra", lista("obra_id", obras.map(o => [o.id, o.nombre]))), campo("Dónde en la obra", donde)]
-      : [campo("Estado", estado), campo("Municipio", municipio), campo("Dónde está", donde)];
+      : [campo("Estado", estado), campo("Municipio", municipio), campo("Dónde está", donde), campo("Algo más que ayude (opcional)", nota)];
     datosFormulario = formulario([...lugar, repetido], "Guardar registro", async d => {
       if (!foto) throw new Error("Falta la foto.");
       if (!dano.value) throw new Error("Elige qué ves.");
       if (!empresa()) { localStorage.setItem("estado", d.estado); localStorage.setItem("municipio", d.municipio); }
       const r = await api("/api/danos", { ...d, obra_id: d.obra_id ? Number(d.obra_id) : undefined, dano: dano.value, foto: sinPrefijo(foto) });
+      borrador = null;
+      if (yo.rol === "particular") return guardado(r);
       avisar(`Guardado con folio ${r.folio}.`);
-      location.hash = empresa() ? "obras" : "mias";
+      location.hash = "obras";
     });
   }
   pon(vista, h("h2", {}, "Reportar un daño"), h("div", { class: "pasos3" }, marcas3), h("div", { class: "rej" },
-    h("section", {}, visor, h("p", { class: "fila" }, encender, h("label", { class: "boton" }, "Subir foto", Object.assign(archivo, { hidden: true }))), sugerencia),
-    h("section", { class: "caja" }, campo("Es en", cat), campo("Qué ves", dano), datosFormulario)));
+    h("section", {}, visor, h("p", { class: "fila" }, encender, h("label", { class: "boton" }, "Subir foto", Object.assign(archivo, { hidden: true }))), luz, sugerencia),
+    h("section", { class: "caja" }, grupo("Es en", cat), grupo("Qué ves", dano), datosFormulario)));
+  if (borrador && yo?.rol === "particular") {
+    const b = borrador;
+    cat.value = b.cat; llenaDanos();
+    await poner(b.foto);
+    if (b.dano) { dano.value = b.dano; avance(); }
+  }
+}
+
+// Confirmación: el folio a la vista y lo que sigue, sin tener que buscarlo.
+function guardado(d) {
+  const vial = d.categoria === "vial";
+  pon(vista, h("section", { class: "caja estrecha listo", role: "status" }, h("p", { class: "gris" }, "Quedó guardado con el folio"), h("p", { class: "folio" }, d.folio),
+    h("p", {}, d.consejo),
+    h("div", { class: "pila" },
+      vial ? boton("Imprimir la hoja para el municipio", () => imprimir(d), "principal") : boton("Pedir revisión a una constructora", () => pedir(d, async () => {}).catch(e => avisar(e.message)), "principal"),
+      boton("Compartir seguimiento", () => compartir(d).then(r => { d = r; }).catch(e => avisar(e.message))),
+      h("a", { class: "boton", href: "#mias" }, "Ver mis revisiones")),
+    h("p", { class: "gris" }, vial ? "La calle la repara tu municipio: entrega la hoja y marca aquí cuando lo hagas." : "Tú decides a quién pedirle la revisión. Te avisamos por correo cuando responda.")));
+  scrollTo(0, 0);
+}
+
+// Plantillas de cotización: conceptos comunes por tipo de daño, sin precio. La constructora los ajusta.
+const PLANTILLAS = {
+  "Grieta": ["Revisión en sitio", "Abrir y limpiar la grieta", "Sellado de la grieta", "Resane y pintura"],
+  "Se ve el fierro": ["Revisión en sitio", "Retirar concreto suelto", "Limpieza y protección de la varilla", "Mortero de reparación", "Acabado"],
+  "Se cayó un pedazo": ["Revisión en sitio", "Protección de la zona", "Retirar material suelto", "Reposición de concreto", "Acabado"],
+  "Óxido": ["Revisión en sitio", "Limpieza del óxido", "Recubrimiento anticorrosivo", "Resane y pintura"],
+  "Manchas blancas": ["Revisión en sitio", "Buscar y corregir la filtración", "Limpieza de la superficie", "Impermeabilizante"],
+};
+const conceptosDe = dano => (PLANTILLAS[dano] || ["Revisión en sitio", "Materiales", "Mano de obra"]).map(concepto => ({ concepto }));
+
+// Medir con una foto: primero la referencia y luego el ancho de la grieta.
+function medirConFoto(d, hacer, volver) {
+  const lienzo = h("canvas", { "aria-label": "Foto para medir" }), lupa = h("canvas", { class: "lupa", width: 150, height: 150, hidden: "" });
+  const mmOtra = entrada("otra", { type: "number", min: "1", max: "1000", step: "0.1" }), otra = campo("¿Cuántos milímetros mide?", mmOtra);
+  otra.hidden = true;
+  const ref = lista("ref", REFERENCIAS), salida = h("p", { role: "status", class: "resultado" }, "Elige la foto para empezar.");
+  const que = opciones("linea", [["referencia", "1 · Marcar la referencia"], ["grieta", "2 · Marcar el ancho de la grieta"]], "Qué vas a marcar");
+  que.value = "referencia";
+  let medidor = null, resultado = null;
+  const guardar = boton("Guardar medida", () => hacer("medida", { mm: Math.max(0.1, Number(resultado.mm.toFixed(1))) }), "principal");
+  guardar.disabled = true;
+  const cambio = (r, l) => {
+    resultado = r;
+    guardar.disabled = !r;
+    if (r) salida.textContent = `Ancho aproximado: ${r.mm.toFixed(1)} mm (± ${Math.max(0.1, r.margen).toFixed(1)}).`;
+    else salida.textContent = !l.referencia ? "Arrastra de un borde al otro de la moneda." : !l.grieta ? "Ahora toca «2» y arrastra de un borde al otro de la grieta." : "Revisa la medida de la referencia.";
+  };
+  const cargar = async url => {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    medidor = montarMedidor(lienzo, lupa, img, () => Number(ref.value || mmOtra.value), cambio);
+    medidor.elegir(que.value);
+    cambio(null, {});
+    lienzo.hidden = false;
+  };
+  lienzo.hidden = true;
+  que.addEventListener("change", () => medidor?.elegir(que.value));
+  ref.onchange = () => { otra.hidden = !!ref.value; medidor?.recalcular(); };
+  mmOtra.oninput = () => medidor?.recalcular();
+  const archivo = entrada("foto", { type: "file", accept: "image/*", hidden: "" });
+  const mal = () => { salida.textContent = "No pude leer esa imagen. Usa JPG o PNG."; };
+  archivo.onchange = async () => { if (archivo.files[0]) await reducir(archivo.files[0], 2400).then(cargar).catch(mal); };
+  pon(dialogo, h("h2", {}, "Medir con una foto"),
+    h("p", { class: "gris" }, "La moneda debe estar pegada a la pared, junto a la grieta, y la foto tomada de frente. La foto nueva no se guarda."),
+    h("p", { class: "fila" }, h("label", { class: "boton" }, "Tomar o subir otra foto", archivo), boton("Usar la foto del registro", () => cargar(`/archivos/${d.foto}`).catch(mal))),
+    campo("Referencia", ref), otra, que, h("div", { class: "medidor" }, lienzo, lupa), salida,
+    h("p", { class: "fila entre" }, boton("Volver", volver), guardar));
+}
+
+// Cita de calendario (.ics) para la visita; la abre cualquier calendario.
+function calendario(d) {
+  const f = t => t.toISOString().replace(/[-:]|\.\d{3}/g, ""), ini = new Date(d.visita), limpio = t => String(t || "").replace(/([\\;,])/g, "\\$1").replace(/\s+/g, " ");
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SIVIA//ES", "BEGIN:VEVENT", `UID:${d.folio}-${f(ini)}@sivia`, `DTSTAMP:${f(new Date())}`, `DTSTART:${f(ini)}`,
+    `DTEND:${f(new Date(ini.getTime() + 36e5))}`, `SUMMARY:${limpio(`Visita ${d.folio}: ${d.dano}`)}`, `LOCATION:${limpio(`${d.donde || ""} ${d.municipio} ${d.estado}`)}`, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  descargar(ics, "text/calendar", `visita-${d.folio}.ics`);
+}
+function descargar(texto, tipo, nombre) {
+  const url = URL.createObjectURL(new Blob([texto], { type: tipo }));
+  h("a", { href: url, download: nombre }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // ---------- registros ----------
@@ -420,6 +629,8 @@ function detalle(d, recargar) {
     if (d.paso === "cotizado") acciones.push(boton("Aceptar cotización", () => hacer("contratar"), "principal"));
     if (vial && d.paso === "guardado") acciones.push(boton("Ya entregué la hoja al municipio", () => hacer("entregar")));
     if (!d.constructora && ["guardado", "entregado"].includes(d.paso)) acciones.push(boton("Ya lo arreglaron", () => hacer("atender")));
+    acciones.push(boton(d.seguimiento ? "Copiar enlace de seguimiento" : "Compartir seguimiento", async () => { try { detalle(await compartir(d), recargar); } catch (e) { avisar(e.message); } }));
+    if (d.seguimiento) acciones.push(boton("Dejar de compartir", () => hacer("descompartir")));
   }
   if (yo.rol === "particular" && d.constructora && ["atendido", "cerrado"].includes(d.paso)) {
     if (!d.calificacion) acciones.push(formulario([campo("¿Cómo te fue?", lista("estrellas", [5, 4, 3, 2, 1].map(n => [n, "★".repeat(n)]))),
@@ -434,7 +645,7 @@ function detalle(d, recargar) {
   const medidas = [];
   if (d.dano === "Grieta" && (yo.rol === "particular" || obra)) {
     const m = d.medidas, crecio = m.length > 1 ? +(m.at(-1).mm - m[0].mm).toFixed(1) : null;
-    medidas.push(h("h3", {}, "¿Está creciendo?"), h("p", { class: "gris" }, "Mide el ancho con una regla, siempre en el mismo punto."),
+    medidas.push(h("h3", {}, "¿Está creciendo?"), h("p", { class: "gris" }, "Mide el ancho siempre en el mismo punto, con una regla o con una moneda en la foto."), boton("Medir con una foto", () => medirConFoto(d, hacer, () => detalle(d, recargar))),
       m.map(x => h("div", {}, `${x.fecha}: ${x.mm} mm`)),
       crecio === null ? null : h("p", { class: crecio > 0 ? "error" : "gris" }, crecio > 0 ? `Creció ${crecio} mm desde el ${m[0].fecha}. Pide que la revise un ingeniero.` : "Sin crecimiento desde la primera medida."),
       formulario([campo("Ancho de hoy en milímetros", entrada("mm", { type: "number", step: "0.1", min: "0.1", required: "" }))], "Anotar medida", v => hacer("medida", v)));
@@ -442,12 +653,12 @@ function detalle(d, recargar) {
 
   pon(dialogo, 
     h("h2", {}, `${d.folio} · ${d.dano}`), h("p", { class: "gris" }, `${d.donde || "La dirección se muestra al aceptar"} · ${d.municipio}, ${d.estado}`),
-    nivel(d.urgencia), h("p", {}, d.consejo),
+    nivel(d.urgencia), h("p", {}, d.consejo), d.nota ? h("p", {}, `Nota: ${d.nota}`) : null,
     h("ol", { class: "linea" }, pasos.map((p, i) => h("li", { class: i <= va ? "hecho" : "" }, PASOS[p]))),
     h("div", { class: "fotos" }, h("img", { src: `/archivos/${d.foto}`, alt: "Antes" }), d.foto_despues ? h("img", { src: `/archivos/${d.foto_despues}`, alt: "Después" }) : null),
-    d.constructora && !empresa() ? h("p", {}, `Constructora: ${d.constructora}`) : null,
+    d.constructora && !empresa() ? h("p", {}, "Constructora: ", h("a", { href: `#perfil/${d.constructora_id}`, target: "_blank" }, d.constructora)) : null,
     d.motivo ? h("p", { class: "error" }, d.motivo.startsWith("Garantía") ? d.motivo : `Solicitud rechazada: ${d.motivo}`) : null,
-    d.visita ? h("p", {}, `Visita: ${cuando(d.visita)}`) : null,
+    d.visita ? h("p", { class: "fila" }, `Visita: ${cuando(d.visita)}`, boton("Agregar a mi calendario", () => calendario(d))) : null,
     d.garantia_hasta ? h("p", { class: "gris" }, `Garantía hasta el ${d.garantia_hasta}`) : null,
     d.calificacion ? h("p", {}, `Calificación: ${"★".repeat(d.calificacion)} ${d.resena || ""}`) : null,
     d.conceptos.length ? tabla(filasCotizacion(d)) : null,
@@ -477,7 +688,14 @@ function cotizador(d, hacer) {
   };
   (d.conceptos.length ? d.conceptos : [{}]).forEach(nueva);
   suma();
-  return formulario([h("h3", {}, "Cotización"), caja, h("p", {}, boton("Agregar concepto", () => nueva())), total,
+  const plantilla = boton(`Usar plantilla de «${d.dano}»`, () => {
+    if (filas().some(f => f.concepto || f.precio) && !confirm("Se reemplazan los conceptos que ya escribiste.")) return;
+    caja.replaceChildren();
+    conceptosDe(d.dano).forEach(nueva);
+    suma();
+    caja.querySelector("[name=precio]").focus();
+  });
+  return formulario([h("h3", {}, "Cotización"), h("p", {}, plantilla), caja, h("p", {}, boton("Agregar concepto", () => nueva())), total,
     campo("Días de trabajo", entrada("dias", { type: "number", min: "1", value: d.dias || "", required: "" })),
     campo("Meses de garantía (0 si no das)", entrada("garantia", { type: "number", min: "0", max: "120", value: d.garantia ?? "0" }))],
     "Enviar cotización", v => hacer("cotizar", { conceptos: filas(), dias: v.dias, garantia: v.garantia }));
@@ -507,8 +725,9 @@ async function pedir(d, recargar) {
   }
   pon(dialogo, h("h2", {}, "Pedir revisión"), formulario([
     h("p", { class: "gris" }, "Elige una. Solo esa constructora verá tu solicitud; tu teléfono y dirección, hasta que la acepte."),
-    empresas.map((e, i) => h("label", {}, entrada("empresa_id", { type: "radio", value: e.id, checked: !i }), `${e.nombre} · ${e.estrellas ? `★ ${e.estrellas} (${e.opiniones})` : "sin calificaciones"} · ${e.trabajos} trabajo(s) cerrado(s)`,
-      e.resenas.map(r => h("span", { class: "gris", style: "display:block" }, `«${r}»`)))),
+    empresas.map((e, i) => h("label", { class: "eleccion" }, entrada("empresa_id", { type: "radio", value: e.id, checked: !i }), h("b", {}, e.nombre), h("span", { class: "gris" }, `${calificacion(e)} · ${e.trabajos} trabajo(s) cerrado(s)`),
+      e.especialidades.length ? h("span", { class: "gris" }, e.especialidades.join(", ")) : null, e.resenas.map(r => h("span", { class: "gris" }, `«${r}»`)),
+      h("a", { href: `#perfil/${e.id}`, target: "_blank" }, "Ver perfil y fotos"))),
     campo("Tu teléfono", entrada("telefono", { type: "tel", required: "" })),
     planos.length ? campo("Adjuntar un plano (opcional)", lista("plano_id", [["", "Ninguno"], ...planos.map(p => [p.id, p.nombre])])) : null,
     h("label", {}, entrada("acepto", { type: "checkbox" }), "Acepto compartir la foto y la ubicación, y mi teléfono y dirección cuando acepten."),
@@ -541,9 +760,12 @@ async function registros(titulo, filtro, vacio) {
   };
   cat.onchange = pintarFilas;
   pintarFilas();
+  const aviso1 = (texto, accion, d) => h("div", { class: "caja nota fila entre" }, h("span", {}, texto), boton(accion, () => detalle(d, recargar), "principal"));
   const orbita = yo.rol === "particular" && danos.length ? h("div", { class: "orbita", "data-t": "orbita" }) : null;
   pon(vista,
     h("div", { class: "banda", "data-t": "foto" }, h("div", {}, h("h2", {}, "¿Viste algo raro?"), "Tómale foto; son tres pasos."), h("a", { class: "boton", href: "#reportar" }, "📷 Tomar foto")),
+    danos.filter(d => yo.rol === "particular" && d.paso === "cotizado").map(d => aviso1(`${d.constructora} te cotizó ${pesos(d.monto)} por «${d.dano}».`, "Ver cotización", d)),
+    danos.filter(d => yo.rol === "particular" && d.constructora && !d.calificacion && ["atendido", "cerrado"].includes(d.paso)).map(d => aviso1(`${d.constructora} terminó «${d.dano}». ¿Cómo te fue?`, "Calificar", d)),
     orbita,
     h("div", { class: "fila entre" }, h("h2", {}, titulo), h("div", {}, cat)), caja);
   if (orbita) montarOrbita(orbita, danos.slice(0, 8).map(d => ({
@@ -559,19 +781,29 @@ async function exportar() {
   const celda = v => { const t = String(v ?? ""); return `"${(/^[=+\-@\t]/.test(t) ? `'${t}` : t).replaceAll('"', '""')}"`; };
   const filas = [["Folio", "Fecha", "Daño", "Urgencia", "Situación", "Municipio", "Dónde", "Cuadrilla", "Monto", "Días", "Visita", "Calificación"],
     ...danos.map(d => [d.folio, d.creado.replace("T", " "), d.dano, d.urgencia, PASOS[d.paso], d.municipio, d.donde, d.asignado, d.monto, d.dias, d.visita?.replace("T", " "), d.calificacion])];
-  const url = URL.createObjectURL(new Blob(["\ufeff" + filas.map(f => f.map(celda).join(",")).join("\r\n")], { type: "text/csv" }));
-  h("a", { href: url, download: "sivia.csv" }).click();
-  URL.revokeObjectURL(url);
+  descargar("\ufeff" + filas.map(f => f.map(celda).join(",")).join("\r\n"), "text/csv", "sivia.csv");
 }
 
 const COLUMNAS = [["Por responder", ["solicitado"]], ["En cotización", ["aceptado", "cotizado"]], ["En obra", ["contratado"]], ["Atendidas", ["atendido", "cerrado"]]];
 async function solicitudes() {
   const danos = (await api("/api/danos")).filter(d => !d.obra_id);
-  pon(vista, h("div", { class: "fila entre" }, h("h2", {}, "Solicitudes"), boton("Exportar a Excel", exportar)), h("div", { class: "tablero", "data-t": "tablero" }, COLUMNAS.map(([titulo, pasos]) => {
-    const suyas = danos.filter(d => pasos.includes(d.paso));
-    return h("div", { class: "columna" }, h("h3", {}, `${titulo} · ${suyas.length}`), suyas.map(d => h("div", { class: "caja entra" },
-      nivel(d.urgencia), h("h3", {}, d.dano), h("p", { class: "gris" }, `${d.folio} · ${d.donde || d.municipio}`), boton("Ver detalle", () => detalle(d, solicitudes)))));
-  })));
+  const busca = entrada("busca", { type: "search", placeholder: "Folio, daño, municipio o cuadrilla", "aria-label": "Buscar" });
+  const urge = lista("urgencia", [["", "Toda urgencia"], ["urgente", "Urgente"], ["pronto", "Pronto"], ["espera", "Puede esperar"]], { "aria-label": "Urgencia" });
+  const tablero = h("div", { class: "tablero", "data-t": "tablero" });
+  const llano = t => String(t || "").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  const pinta = () => {
+    const q = llano(busca.value.trim());
+    const ver = danos.filter(d => (!urge.value || d.urgencia === urge.value) && (!q || llano([d.folio, d.dano, d.municipio, d.donde, d.asignado].join(" ")).includes(q)));
+    pon(tablero, COLUMNAS.map(([titulo, pasos]) => {
+      const suyas = ver.filter(d => pasos.includes(d.paso));
+      return h("div", { class: "columna" }, h("h3", {}, `${titulo} · ${suyas.length}`), suyas.length ? suyas.map(d => h("div", { class: "caja entra" },
+        nivel(d.urgencia), h("h3", {}, d.dano), h("p", { class: "gris" }, `${d.folio} · ${d.donde || d.municipio}`), boton("Ver detalle", () => detalle(d, solicitudes)))) : h("p", { class: "gris" }, q || urge.value ? "Nada con ese filtro." : "Vacío."));
+    }));
+  };
+  busca.oninput = urge.onchange = pinta;
+  pinta();
+  pon(vista, h("div", { class: "fila entre" }, h("h2", {}, "Solicitudes"), boton("Exportar a Excel", exportar)),
+    danos.length ? h("div", { class: "fila filtros" }, busca, urge) : h("p", { class: "caja" }, yo.empresa.verificada ? "Todavía no te llegan solicitudes. Un perfil con fotos ayuda a que los clientes te elijan." : "Cuando se apruebe tu empresa, aquí verás las solicitudes de tus municipios, con foto y urgencia."), tablero);
 }
 
 async function tareas() {
@@ -602,14 +834,38 @@ function grafica(d) {
 
 const estrellas = d => { const c = d.filter(x => x.calificacion); return c.length ? `★ ${(c.reduce((s, x) => s + x.calificacion, 0) / c.length).toFixed(1)}` : "—"; };
 
+// Qué falta para aparecer ante los clientes. Se quita cuando la empresa está aprobada y con fotos.
+function estadoEmpresa(e, fotos) {
+  const partes = [["Datos de contacto", true], ["RFC", !!e.rfc], ["Trabajos que haces", !!e.especialidades], [`Fotos de trabajos (${Math.min(fotos.length, 3)} de 3)`, fotos.length >= 3], ["Revisión de SIVIA", !!e.verificada]];
+  if (partes.every(p => p[1])) return null;
+  return h("section", { class: "caja bloque" }, h("h3", {}, e.verificada ? "Completa tu perfil" : "Tu empresa está en revisión"),
+    e.verificada ? null : h("p", { class: "gris" }, "Todavía no apareces para los clientes. Con esto completo la revisión es más rápida; te avisamos por correo."),
+    e.observacion ? h("p", { class: "error" }, `SIVIA pidió: ${e.observacion}`) : null,
+    h("ul", { class: "ruta" }, partes.map(([t, ok]) => h("li", { class: ok ? "hecho" : "" }, t, h("span", { class: "gris" }, ok ? " · listo" : " · falta")))),
+    partes.slice(0, 4).some(p => !p[1]) ? h("a", { class: "boton principal", href: "#empresa" }, "Completar") : null);
+}
+
+function embudo(m) {
+  const pct = n => m.recibidas ? `${Math.round(n / m.recibidas * 100)} %` : "—";
+  const barra = (t, n) => h("div", { class: "tramo" }, h("span", {}, t), h("i", { style: `--v:${m.recibidas ? n / m.recibidas * 100 : 0}%` }), h("b", {}, `${n} · ${pct(n)}`));
+  return h("div", { class: "caja bloque", "data-t": "embudo" }, h("h3", {}, `Solicitudes de los últimos ${m.dias} días`),
+    m.recibidas ? [barra("Recibidas", m.recibidas), barra("Cotizadas", m.cotizadas), barra("Contratadas", m.contratadas), barra("Atendidas", m.atendidas),
+      h("p", { class: "gris" }, m.horas_respuesta == null ? "Aún no hay respuestas para calcular el tiempo." : `Tiempo promedio de respuesta: ${espera(m.horas_respuesta)}.`)]
+      : h("p", { class: "gris" }, "Aquí verás cuántas solicitudes cotizas y contratas, y en cuánto tiempo respondes. Se llena con las solicitudes nuevas."));
+}
+
 async function resumen() {
-  const [d, o] = await Promise.all([api("/api/danos"), api("/api/obras")]);
+  const [d, o, m, fotos] = await Promise.all([api("/api/danos"), api("/api/obras"), api("/api/metricas"), api("/api/trabajos")]);
+  yo = (await api("/api/yo")).usuario;      // por si ya la aprobaron o le pidieron algo
   const abiertos = d.filter(x => !["atendido", "cerrado"].includes(x.paso));
-  const cifra = (n, t) => h("div", { class: "caja cifra entra" }, h("b", {}, String(n)), t);
+  const cifra = (n, t, ruta) => h(ruta ? "a" : "div", { class: "caja cifra entra", href: ruta && `#${ruta}` }, h("b", {}, String(n)), t);
+  const suyas = d.filter(x => !x.obra_id), cuantas = (...p) => suyas.filter(x => p.includes(x.paso)).length;
   pon(vista, h("h2", {}, yo.empresa.nombre),
-    yo.empresa.verificada ? null : h("p", { class: "caja error" }, "Tu empresa está en revisión: todavía no aparece para los clientes."),
-    h("div", { class: "rej", "data-t": "cifras" }, cifra(d.filter(x => x.paso === "solicitado").length, "solicitudes por responder"), cifra(abiertos.filter(x => x.urgencia === "urgente").length, "urgentes abiertos"), cifra(o.length, "obras"), cifra(d.length - abiertos.length, "daños atendidos")),
-    h("div", { class: "rej" }, cifra(pesos(d.filter(x => x.paso === "cotizado").reduce((s, x) => s + x.monto, 0)), "cotizado sin respuesta"),
+    estadoEmpresa(yo.empresa, fotos),
+    h("div", { class: "rej cuatro", "data-t": "cifras" }, cifra(cuantas("solicitado"), "por responder", "solicitudes"), cifra(cuantas("aceptado"), "por cotizar", "solicitudes"),
+      cifra(suyas.filter(x => x.paso === "contratado" && !x.asignado_id).length, "por asignar", "solicitudes"), cifra(pesos(m.contratado_mes), "contratado este mes")),
+    embudo(m),
+    h("div", { class: "rej cuatro" }, cifra(abiertos.filter(x => x.urgencia === "urgente").length, "urgentes abiertos"), cifra(o.length, "obras", "obras"), cifra(pesos(d.filter(x => x.paso === "cotizado").reduce((s, x) => s + x.monto, 0)), "cotizado sin respuesta"),
       cifra(pesos(d.filter(x => !x.obra_id && ["contratado", "atendido", "cerrado"].includes(x.paso)).reduce((s, x) => s + x.monto, 0)), "en trabajos contratados"),
       cifra(estrellas(d), "calificación de tus clientes")),
     grafica(d),
@@ -627,13 +883,21 @@ async function equipo() {
 }
 
 async function datosEmpresa() {
-  const b = await api("/api/bitacora");
-  const e = yo.empresa;
+  const [b, fotos] = await Promise.all([api("/api/bitacora"), api("/api/trabajos")]);
+  const e = yo.empresa, archivo = entrada("archivo", { type: "file", accept: "image/*", required: "" });
+  const deEmpresa = () => { const f = formulario([campo("Municipios donde trabajas", entrada("municipios", { value: e.municipios, required: "" })), campo("Teléfono", entrada("telefono", { type: "tel", value: e.telefono, required: "" })),
+    campo("RFC", entrada("rfc", { value: e.rfc || "", maxlength: "15", autocapitalize: "characters", disabled: !!(e.verificada && e.rfc) })), grupo("Trabajos que haces", casillas("especialidades", ESPECIALIDADES, (e.especialidades || "").split(",")))], "Guardar cambios", async d => {
+    await api("/api/empresa", { ...d, especialidades: marcadas(f, "especialidades") }); yo = (await api("/api/yo")).usuario; avisar("Guardado.");
+  }); return f; };
   pon(vista, h("h2", {}, "Empresa"), h("div", { class: "rej" },
     h("section", { class: "caja" }, h("h3", {}, e.nombre), h("p", { class: "gris" }, `${e.estado} · ${e.verificada ? "Verificada" : "En revisión"}`),
-      formulario([campo("Municipios donde trabajas", entrada("municipios", { value: e.municipios, required: "" })), campo("Teléfono", entrada("telefono", { value: e.telefono, required: "" }))], "Guardar cambios", async d => {
-        await api("/api/empresa", d); yo = (await api("/api/yo")).usuario; avisar("Guardado.");
-      })),
+      e.observacion ? h("p", { class: "error" }, `SIVIA pidió: ${e.observacion}`) : null, deEmpresa()),
+    h("section", { class: "caja" }, h("h3", {}, "Fotos de tus trabajos"), h("p", { class: "gris" }, "Se ven en tu perfil público. Usa fotos propias, sin personas ni placas. Hasta 6."),
+      h("div", { class: "galeria" }, fotos.map(f => h("figure", {}, h("img", { src: `/archivos/${f.foto}`, alt: f.titulo }), h("figcaption", {}, f.titulo), boton("Quitar", () => { if (confirm("Se borra esta foto de tu perfil.")) intenta(() => api(`/api/trabajos/${f.id}/quitar`, {}), datosEmpresa); })))),
+      fotos.length < 6 ? formulario([campo("Foto", archivo), campo("Qué trabajo es", entrada("titulo", { required: "", maxlength: "80", placeholder: "Reparación de losa en Zapopan" }))], "Subir foto", async d => {
+        await api("/api/trabajos", { titulo: d.titulo, foto: sinPrefijo(await reducir(archivo.files[0], 1600)) }); await datosEmpresa();
+      }) : null,
+      e.verificada ? h("p", { class: "fila" }, h("a", { class: "boton", href: `#perfil/${e.id}`, target: "_blank" }, "Ver mi perfil"), boton("Compartir mi perfil", () => compartirTexto(e.nombre, `${e.nombre} en SIVIA`, `${location.origin}/#perfil/${e.id}`))) : h("p", { class: "gris" }, "Tu perfil será público cuando se apruebe la empresa.")),
     h("section", { class: "caja" }, h("h3", {}, "Bitácora"), h("table", {}, b.map(x => h("tr", {}, h("td", {}, x.fecha.replace("T", " ")), h("td", {}, x.usuario), h("td", {}, x.accion)))))));
 }
 
@@ -643,7 +907,11 @@ async function aprobar() {
   const fila = e => h("div", { class: "item" },
     h("span", { class: "texto" }, h("b", {}, e.nombre), h("br"),
       h("span", { class: "gris" }, `${e.estado}: ${e.municipios} · tel. ${e.telefono}`), h("br"),
-      h("span", { class: "gris" }, `${e.dueno} · ${e.correo}`)),
+      h("span", { class: "gris" }, `${e.dueno} · ${e.correo}${e.correo_ok ? "" : " (sin confirmar)"}`), h("br"),
+      h("span", { class: "gris" }, `RFC ${e.rfc || "sin capturar"} · ${(e.especialidades || "sin trabajos elegidos").replaceAll(",", ", ")}`),
+      e.fotos.length ? h("span", { class: "fila" }, e.fotos.map(f => h("img", { class: "mini", src: `/archivos/${f.foto}`, alt: f.titulo, title: f.titulo }))) : null,
+      e.verificada ? null : h("details", {}, h("summary", {}, e.observacion ? `Pediste: ${e.observacion}` : "Pedir algo que falta"),
+        formulario([campo("Qué le falta (se le envía por correo)", entrada("observacion", { required: "", maxlength: "300" }))], "Enviar", async v => { await api(`/api/admin/empresas/${e.id}`, v); avisar("Enviado."); await aprobar(); }))),
     h("span", { class: `nivel ${e.verificada ? "espera" : "pronto"}` }, e.verificada ? "Aprobada" : "Por revisar"),
     boton(e.verificada ? "Suspender" : "Aprobar", async () => {
       try { await api(`/api/admin/empresas/${e.id}`, { verificada: !e.verificada }); await aprobar(); }
@@ -680,6 +948,20 @@ async function interesados() {
   pon(vista, h("h2", {}, "Interesados"), listado(todos.map(i => h("div", { class: "item" },
     h("span", { class: "texto" }, h("b", {}, `${i.empresa} · ${i.nombre}`), h("br"), h("span", { class: "gris" }, `${i.telefono} · ${i.correo} · ${i.fecha.replace("T", " ")}`), i.mensaje ? h("span", { class: "gris", style: "display:block" }, i.mensaje) : null),
     boton(i.atendido ? "Marcar pendiente" : "Ya lo contacté", () => intenta(() => api(`/api/admin/interesados/${i.id}`, { atendido: !i.atendido }), interesados), i.atendido ? "" : "principal"))), "Nadie ha pedido demostración todavía."));
+}
+
+const ESPACIO_AVISO = 5e9;   // a partir de aquí conviene revisar el costo del almacenamiento
+async function negocio() {
+  const n = await api("/api/admin/negocio"), e = n.embudo;
+  const cifra = (v, t) => h("div", { class: "caja cifra" }, h("b", {}, String(v)), t);
+  const pct = (a, b) => b ? `${Math.round(a / b * 100)} %` : "—";
+  pon(vista, h("h2", {}, "Negocio"), h("div", { class: "rej cuatro" }, cifra(n.particulares, "particulares con correo confirmado"), cifra(n.aprobadas, "constructoras aprobadas"), cifra(n.por_revisar, "constructoras por revisar"),
+    cifra(`${(n.bytes / 1e6).toFixed(1)} MB`, `en ${n.archivos} fotos y planos`)),
+    n.bytes > ESPACIO_AVISO ? h("p", { class: "caja nota" }, "Las fotos ya ocupan más de 5 GB: revisa el costo del almacenamiento.") : null,
+    embudo({ ...n.solicitudes, dias: n.dias }),
+    h("h3", {}, "Recorrido para reportar, últimos 30 días"),
+    tabla([["Paso", "Veces", "Contra fotos"], ["Abrió la cámara", String(e.camara), ""], ["Tomó o subió foto", String(e.foto), ""], ["Guardó el registro", String(e.guardado), pct(e.guardado, e.foto)], ["Pidió revisión", String(e.solicitado), pct(e.solicitado, e.foto)]]),
+    h("p", { class: "gris" }, "Son conteos sin datos de personas. Empezaron el 30 de diciembre de 2026: lo anterior no aparece."));
 }
 
 async function movimientos() {
@@ -775,9 +1057,10 @@ async function planos(elegido) {
 
 // ---------- navegación ----------
 const mias = () => registros("Mis revisiones", () => true, "Todavía no guardas ningún daño.");
-const PANTALLAS = { aprobar, inicio, acceso, recuperar, privacidad, constructora, reportar, mias, planos, solicitudes, obras, resumen, equipo, empresa: datosEmpresa, tareas, usuarios, denuncias, movimientos, ventas, interesados };
+const PANTALLAS = { aprobar, inicio, acceso, recuperar, privacidad, constructora, reportar, mias, planos, solicitudes, obras, resumen, equipo, empresa: datosEmpresa, tareas, usuarios, denuncias, movimientos, ventas, interesados, condiciones, negocio, seguir: seguirEnlace, perfil: perfilPublico };
+const PUBLICAS = ["privacidad", "condiciones", "seguir", "perfil"];   // cualquiera, con o sin cuenta
 const MENUS = {
-  admin: [["aprobar", "Constructoras"], ["interesados", "Interesados"], ["denuncias", "Denuncias"], ["usuarios", "Usuarios"], ["movimientos", "Bitácora"]],
+  admin: [["aprobar", "Constructoras"], ["negocio", "Negocio"], ["interesados", "Interesados"], ["denuncias", "Denuncias"], ["usuarios", "Usuarios"], ["movimientos", "Bitácora"]],
   cuadrilla: [["tareas", "Mis tareas"], ["planos", "Planos"], ["reportar", "Cámara"]],
   visitante: [["inicio", "Inicio"], ["reportar", "Cámara"], ["ventas", "Para constructoras"]],
   particular: [["mias", "Mis revisiones"], ["reportar", "Reportar"], ["planos", "Mis planos"]],
@@ -789,21 +1072,25 @@ async function pintar() {
   apagarCamara();
   if (dialogo.open) dialogo.close();
   const menu = MENUS[yo?.rol || "visitante"];
-  let ruta = location.hash.slice(1);
-  const permitidas = [...menu.map(m => m[0]), "privacidad", ...(yo ? [] : ["acceso", "recuperar", "constructora"])];
+  let [ruta, dato] = location.hash.slice(1).split("/");
+  const permitidas = [...menu.map(m => m[0]), ...PUBLICAS, ...(yo ? [] : ["acceso", "recuperar", "constructora"])];
   if (!permitidas.includes(ruta)) ruta = menu[0][0];
   $("#menu").replaceChildren(...menu.map(([r, t]) => h("a", { href: `#${r}`, class: r === ruta ? "on" : "" }, t)));
   $("#cuenta").replaceChildren(yo
-    ? h("div", { class: "fila" }, h("span", { class: "gris" }, yo.nombre), boton("Salir", async () => { await api("/api/salir", {}); cerrarTutorial(); document.querySelector("#charla").replaceChildren(); document.querySelector("#chat").hidden = true; yo = null; location.hash = "inicio"; pintar(); }))
+    ? h("div", { class: "fila" }, h("span", { class: "gris" }, yo.nombre), boton("Salir", async () => { await api("/api/salir", {}); cerrarTutorial(); document.querySelector("#charla").replaceChildren(); document.querySelector("#chat").hidden = true; yo = borrador = null; location.hash = "inicio"; pintar(); }))
     : h("a", { class: "boton principal", href: "#acceso" }, "Entrar"));
   try {
-    await (yo && !yo.correo_ok && ruta !== "privacidad" ? confirmar : PANTALLAS[ruta])();
-    if (yo?.correo_ok) tutorialSiEsNuevo();
+    await (yo && !yo.correo_ok && !PUBLICAS.includes(ruta) ? confirmar : PANTALLAS[ruta])(dato);
+    if (yo?.correo_ok && !PUBLICAS.includes(ruta) && !borrador) tutorialSiEsNuevo();
   } catch (e) { pon(vista, h("p", { class: "caja error" }, e.message)); }
 }
 
 addEventListener("hashchange", pintar);
-iniciarGuia(() => yo?.correo_ok ? yo.rol : "visitante");
-const primero = await api("/api/yo");
-({ usuario: yo, estados: ESTADOS, danos: DANOS, aviso: AVISO } = primero);
-pintar();
+iniciarGuia(() => yo?.correo_ok ? yo.rol : "visitante", () => AVISO.contacto);
+navigator.serviceWorker?.register("/sw.js").catch(() => {});
+try {
+  ({ usuario: yo, estados: ESTADOS, danos: DANOS, aviso: AVISO, especialidades: ESPECIALIDADES } = await api("/api/yo"));
+  pintar();
+} catch {
+  pon(vista, h("section", { class: "caja estrecha" }, h("h2", {}, "Sin conexión"), h("p", {}, "No pude comunicarme con SIVIA. Revisa tu internet e intenta otra vez."), boton("Reintentar", () => location.reload(), "principal")));
+}

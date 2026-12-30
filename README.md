@@ -7,15 +7,18 @@ SIVIA es una ayuda para detectar y dar seguimiento. **No dictamina la seguridad 
 
 | Rol | Qué puede hacer |
 |---|---|
-| Visitante | Usar la cámara sin guardar |
-| Particular | Guardar daños, medir grietas, pedir revisión, aceptar cotización, marcar planos, imprimir la hoja |
+| Visitante | Usar la cámara sin guardar, ver perfiles de constructoras y enlaces de seguimiento |
+| Particular | Guardar daños, medir grietas (con regla o con una moneda en la foto), compartir el seguimiento, pedir revisión, aceptar cotización, marcar planos, imprimir la hoja |
 | Cuadrilla | Ver sus trabajos asignados, medir y subir la foto del después |
 | Supervisor | Atender solicitudes, cotizar, asignar cuadrillas, registrar obras y fotos del después, denunciar |
-| Dueño de constructora | Lo del supervisor, más resumen, equipo, datos de la empresa y bitácora |
-| Administrador | Aprobar constructoras, atender denuncias, dar de baja cuentas y ver la bitácora (entra con código por correo) |
+| Dueño de constructora | Lo del supervisor, más resumen con embudo de solicitudes, equipo, perfil público con fotos y bitácora |
+| Administrador | Aprobar constructoras o pedirles lo que falta, ver las cifras del negocio, atender denuncias, dar de baja cuentas y ver la bitácora (entra con código por correo) |
 
 Para vender: página «Para constructoras» con pedido de demostración, cotización por conceptos con garantía (se guarda en
-PDF), agenda de visitas, calificaciones de clientes y exportación a Excel.
+PDF), agenda de visitas, calificaciones de clientes y exportación a Excel. La cotización se puede empezar desde una plantilla por tipo de daño.
+
+Se puede instalar en el celular (es una PWA). Sin conexión solo abre la página: los datos y las fotos no se guardan en
+el equipo.
 
 Incluye un tutorial paso a paso y un asistente («Siv») que responde con textos preparados; no usa IA.
 
@@ -60,8 +63,18 @@ el límite por persona vea la dirección real del visitante (`SIVIA_PROXIES`, sa
 - Por dirección: 5 cuentas nuevas al día, 60 fotos analizadas y 10 intentos de recuperación por hora.
 - Por cuenta: 50 fotos o planos al día y 3 códigos por hora.
 
+## Qué se mide
+
+- **Embudo de cada constructora** (90 días): recibidas, cotizadas, contratadas, atendidas y tiempo de respuesta. Sale de
+  la tabla `eventos`, que empezó el 30 de diciembre de 2026; lo anterior no aparece.
+- **Recorrido para reportar** (30 días, solo administrador): cuántas veces se abrió la cámara, se tomó foto, se guardó y
+  se pidió revisión. Son conteos por día, sin saber de quién.
+- **Espacio en fotos**: lo subido desde esa misma fecha.
+- `GET /api/salud` responde 200 si la base contesta; sirve para un vigilante de disponibilidad.
+
 ## Límites
 
+- La medida de una grieta con foto es aproximada: la moneda y la grieta deben estar en el mismo plano.
 - El detector sugiere daños de **calle**. Para concreto todavía no hay modelo: la persona elige.
 - La lectura de PDF baja librerías de unpkg.com.
 - No incluye cámaras de obra ni plan de pago.
@@ -69,3 +82,5 @@ el límite por persona vea la dirección real del visitante (`SIVIA_PROXIES`, sa
 ## Pruebas
 
     python -m pytest -q test_datos.py
+
+GitHub las corre en cada cambio (`.github/workflows/pruebas.yml`).

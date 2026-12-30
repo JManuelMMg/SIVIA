@@ -37,7 +37,8 @@ if p._uno("SELECT 1 FROM usuarios LIMIT 1"):
 
 ana = p.registrar("Ana (ejemplo)", CUENTAS["Particular"], CLAVE, acepta_aviso=True)
 dario = p.alta_constructora("Constructora Ladera (ejemplo)", "Jalisco", "Zapopan, Guadalajara", "3300000000",
-                            "Darío (ejemplo)", CUENTAS["Dueño de constructora"], CLAVE, acepta_aviso=True)
+                            "Darío (ejemplo)", CUENTAS["Dueño de constructora"], CLAVE, acepta_aviso=True,
+                            rfc="XAXX010101000", especialidades=["Grietas y resanes", "Óxido y varilla expuesta"])
 p._q("UPDATE usuarios SET correo_ok=1")   # cuentas de ejemplo: sin correo que confirmar
 ana = p.usuario(ana["id"])
 p.verificar(dario["empresa_id"])
@@ -54,11 +55,18 @@ def guarda(u, tipo, donde, **k):
                               "foto": dibujo((190, 184, 172)), **k})
 
 
+for titulo, color in (("Losa reparada (ejemplo)", (176, 190, 180)), ("Muro resanado (ejemplo)", (200, 184, 160))):
+    p.agregar_trabajo(dario, titulo, dibujo(color))
 grieta = guarda(ana, "Grieta", "Muro de la sala")
 p.accion(ana, grieta["id"], "medida", {"mm": 1.0})
 guarda(ana, "Bache", "Frente al número 12")
 techo = guarda(ana, "Se ve el fierro", "Losa del patio")
 p.accion(ana, techo["id"], "pedir", {"empresa_id": dario["empresa_id"], "telefono": "3311112222", "acepto": True})
+muro = guarda(ana, "Grieta", "Barda del jardín", nota="Está desde las lluvias")
+p.accion(ana, muro["id"], "pedir", {"empresa_id": dario["empresa_id"], "telefono": "3311112222", "acepto": True})
+p.accion(dario, muro["id"], "aceptar", {})
+p.accion(dario, muro["id"], "cotizar", {"conceptos": [{"concepto": "Sellado de la grieta", "cantidad": 4, "precio": 350}],
+                                        "dias": 2, "garantia": 6})
 obra = p.crear_obra(dario, "Repavimentación Av. Central (ejemplo)", "Zapopan")
 tapa = guarda(dario, "Coladera sin tapa", "Cruce con la calle 3", obra_id=obra["id"])
 p.accion(sam, tapa["id"], "asignar", {"usuario_id": carla["id"]})

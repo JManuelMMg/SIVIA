@@ -31,6 +31,9 @@ CLASE_A_DANO = {"alcantarilla_riesgo": "Coladera sin tapa", "alcantarilla_tapada
                 "arbol_riesgo": "Árbol o poste por caer", "dano_pavimento": "Bache"}
 WEB = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
        "/orbita.js": ("orbita.js", "text/javascript"), "/guia.js": ("guia.js", "text/javascript"), "/portada.js": ("portada.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css"),
+       "/medidor.js": ("medidor.js", "text/javascript"), "/sw.js": ("sw.js", "text/javascript"),
+       "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+       "/icono-192.png": ("icono-192.png", "image/png"), "/icono-512.png": ("icono-512.png", "image/png"),
        "/logo.png": ("logo.png", "image/png"), "/icono.png": ("icono.png", "image/png")}
 CSP = ("default-src 'self'; script-src 'self' https://unpkg.com; worker-src 'self' blob: https://unpkg.com; "
        "connect-src 'self' https://unpkg.com; img-src 'self' data: blob:; media-src 'self' blob:; "
@@ -74,16 +77,23 @@ class Manejador(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def _enviar(self, codigo, cuerpo, tipo="application/json", cookie=None):
+    def _enviar(self, codigo, cuerpo, tipo="application/json", cookie=None, etiqueta=None):
         if not isinstance(cuerpo, bytes):
             cuerpo = json.dumps(cuerpo, ensure_ascii=False).encode()
         self.send_response(codigo)
         self.send_header("Content-Type", f"{tipo}; charset=utf-8" if "image" not in tipo else tipo)
-        self.send_header("Content-Length", str(len(cuerpo)))
+        if codigo != 304:
+            self.send_header("Content-Length", str(len(cuerpo)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
+        if self._host() not in LOCALES:
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
+        # la página se vuelve a pedir solo si cambió; datos y fotos nunca se guardan en el navegador
+        self.send_header("Cache-Control", "no-cache" if etiqueta else "no-store")
+        if etiqueta:
+            self.send_header("ETag", etiqueta)
         if cookie is not None:
             edad = 8 * 3600 if cookie else 0
             segura = "" if self._host() in LOCALES else "; Secure"
@@ -142,19 +152,32 @@ class Manejador(BaseHTTPRequestHandler):
         p = self.server.plataforma
         if ruta in WEB:
             nombre, tipo = WEB[ruta]
-            return self._enviar(200, (AQUI / "web" / nombre).read_bytes(), tipo)
+            cuerpo = (AQUI / "web" / nombre).read_bytes()
+            etiqueta = f'"{hashlib.sha256(cuerpo).hexdigest()[:20]}"'
+            if etiqueta in self.headers.get("If-None-Match", ""):     # el proxy puede anteponer W/
+                return self._enviar(304, b"", tipo, etiqueta=etiqueta)
+            return self._enviar(200, cuerpo, tipo, etiqueta=etiqueta)
+        if ruta == "/api/salud":       # para un vigilante de disponibilidad
+            p._uno("SELECT 1 AS n")
+            return self._enviar(200, {"ok": True})
+        if m := re.fullmatch(r"/api/seguimiento/([\w-]{20,40})", ruta):
+            return self._enviar(200, p.seguimiento(m.group(1)))
+        if m := re.fullmatch(r"/api/constructoras/(\d{1,9})", ruta):
+            return self._enviar(200, p.perfil(int(m.group(1))))
         u = p.de_sesion(self._ficha())
         archivo = re.fullmatch(r"/archivos/([0-9a-f]{32}\.jpg)", ruta)
         if archivo and p.puede_ver_archivo(u, archivo.group(1)):
             return self._enviar(200, p.leer_archivo(archivo.group(1)), "image/jpeg")
         if ruta == "/api/yo":
-            return self._enviar(200, {"usuario": u, "estados": datos.ESTADOS, "danos": datos.DANOS, "aviso": aviso()})
+            return self._enviar(200, {"usuario": u, "estados": datos.ESTADOS, "danos": datos.DANOS, "aviso": aviso(),
+                                      "especialidades": datos.ESPECIALIDADES})
         if ruta == "/api/constructoras":
             return self._enviar(200, p.constructoras(q.get("estado", ""), q.get("municipio", "")))
         if ruta == "/api/repetidos":
             n = p.repetidos(u, q.get("dano"), q.get("estado"), q.get("municipio", ""))
             return self._enviar(200, {"personas": n})
-        listas = {"/api/danos": p.lista_danos, "/api/planos": p.lista_planos, "/api/obras": p.lista_obras,
+        listas = {"/api/metricas": p.metricas, "/api/trabajos": p.trabajos, "/api/admin/negocio": p.negocio,
+                  "/api/danos": p.lista_danos, "/api/planos": p.lista_planos, "/api/obras": p.lista_obras,
                   "/api/equipo": p.equipo, "/api/bitacora": p.bitacora, "/api/admin/empresas": p.empresas_admin,
                   "/api/cuadrilla": p.cuadrilla, "/api/admin/usuarios": p.usuarios_admin,
                   "/api/admin/denuncias": p.lista_denuncias, "/api/admin/interesados": p.interesados, "/api/admin/bitacora": p.bitacora_admin}
@@ -182,7 +205,8 @@ class Manejador(BaseHTTPRequestHandler):
                     u = p.registrar(x.get("nombre"), x.get("correo"), x.get("clave"), x.get("acepta_aviso"))
                 else:
                     u = p.alta_constructora(*(x.get(k) for k in ("empresa", "estado", "municipios", "telefono",
-                                                                 "nombre", "correo", "clave", "acepta_aviso")))
+                                                                 "nombre", "correo", "clave", "acepta_aviso", "rfc",
+                                                                 "especialidades")))
             p.cerrar_sesion(self._ficha())
             return self._enviar(200, u, cookie=p.abrir_sesion(u))
         if ruta == "/api/salir":
@@ -201,6 +225,12 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta == "/api/demo":
             p.limitar(f"demo:{self._quien()}", 3, 86400)
             p.pedir_demo(x)
+            return self._enviar(200, {})
+        if ruta == "/api/paso":        # cuántas veces se abre la cámara y se toma foto; sin decir quién
+            if x.get("paso") not in ("camara", "foto"):
+                raise datos.Error("Paso desconocido.")
+            p.limitar(f"paso:{self._quien()}", 60, 3600)
+            p.contar(x["paso"])
             return self._enviar(200, {})
         u = p.de_sesion(self._ficha())
         if not u:
@@ -230,7 +260,10 @@ class Manejador(BaseHTTPRequestHandler):
             p.activar_personal(u, int(m.group(1)), x.get("activo"))
             return self._enviar(200, {})
         if m := re.fullmatch(r"/api/admin/empresas/(\d+)", ruta):
-            p.verificar_admin(u, int(m.group(1)), x.get("verificada"))
+            if "observacion" in x:
+                p.observar(u, int(m.group(1)), x["observacion"])
+            else:
+                p.verificar_admin(u, int(m.group(1)), x.get("verificada"))
             return self._enviar(200, {})
         if ruta == "/api/danos":
             return self._enviar(200, p.guardar_dano(u, x))
@@ -244,8 +277,12 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta == "/api/equipo":
             return self._enviar(200, p.agregar_personal(u, x.get("nombre"), x.get("correo"), x.get("clave"),
                                                            x.get("rol") or "supervisor"))
+        if ruta == "/api/trabajos":
+            return self._enviar(200, p.agregar_trabajo(u, x.get("titulo"), x.get("foto")))
+        if m := re.fullmatch(r"/api/trabajos/(\d+)/quitar", ruta):
+            return self._enviar(200, p.quitar_trabajo(u, int(m.group(1))))
         if ruta == "/api/empresa":
-            p.editar_empresa(u, x.get("municipios"), x.get("telefono"))
+            p.editar_empresa(u, x.get("municipios"), x.get("telefono"), x.get("rfc"), x.get("especialidades"))
             return self._enviar(200, {})
         self._enviar(404, {"error": "No existe."})
 

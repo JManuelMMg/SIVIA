@@ -7,10 +7,11 @@ import hashlib
 import hmac
 import io
 import json
+import re
 import secrets
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -41,6 +42,12 @@ URGENCIAS = ("urgente", "pronto", "espera")
 EMPRESA = ("supervisor", "dueno")          # deciden; la cuadrilla solo atiende lo que le asignan
 PERSONAL = ("cuadrilla", "supervisor")     # a quién invita y da de baja el dueño
 CON_CONTACTO = ("aceptado", "cotizado", "contratado", "atendido", "cerrado")
+ESPECIALIDADES = ("Grietas y resanes", "Refuerzo estructural", "Humedad e impermeabilización", "Óxido y varilla expuesta",
+                  "Fachadas y acabados", "Pavimento y banquetas")
+RFC = re.compile(r"[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}")
+FOTOS_DE_TRABAJOS = 6        # máximo en el perfil público; con 3 se da por completo
+EMBUDO = ("camara", "foto", "guardado", "solicitado")   # conteo diario sin datos de nadie
+DIAS_METRICAS = 90
 MARCAS = ("circulo", "flecha", "punto", "lapiz")
 SUBIDAS_AL_DIA = 50          # fotos y planos por cuenta
 MINUTOS_CODIGO = 30
@@ -79,6 +86,37 @@ def _numero(valor, nombre, maximo):
     return n
 
 
+def _rfc(valor):
+    t = "".join(str(valor or "").upper().split()).replace("-", "")
+    if t and not RFC.fullmatch(t):
+        raise Error("Revisa el RFC: son 12 o 13 letras y números.")
+    return t or None
+
+
+def _especialidades(lista):
+    lista = lista or []
+    if not isinstance(lista, list) or any(e not in ESPECIALIDADES for e in lista):
+        raise Error("Elige los trabajos de la lista.")
+    return ",".join(e for e in ESPECIALIDADES if e in lista)
+
+
+def _embudo_solicitudes(eventos):
+    """Qué pasó con cada solicitud: cuántas se cotizaron y contrataron, y cuánto tardó la respuesta (horas)."""
+    pasos, inicio, esperas = {}, {}, []
+    for e in eventos:
+        clave = (e["dano_id"], e["empresa_id"])
+        pasos.setdefault(e["paso"], set()).add(clave)
+        if e["paso"] == "solicitado":
+            inicio[clave] = e["fecha"]
+        elif e["paso"] in ("aceptado", "rechazado") and clave in inicio:
+            espera = datetime.fromisoformat(e["fecha"]) - datetime.fromisoformat(inicio.pop(clave))
+            esperas.append(espera.total_seconds() / 3600)
+    recibidas = pasos.get("solicitado", set())
+    n = {k: len(pasos.get(k, set()) & recibidas) for k in ("cotizado", "contratado", "atendido")}
+    return {"recibidas": len(recibidas), "cotizadas": n["cotizado"], "contratadas": n["contratado"],
+            "atendidas": n["atendido"], "horas_respuesta": round(sum(esperas) / len(esperas), 1) if esperas else None}
+
+
 def _norma(t):
     return " ".join(str(t).lower().split())
 
@@ -93,7 +131,7 @@ def _token(t):
 
 TABLAS = """
     CREATE TABLE IF NOT EXISTS empresas(id {id}, nombre TEXT, estado TEXT, municipios TEXT,
-      telefono TEXT, verificada INTEGER DEFAULT 0);
+      telefono TEXT, verificada INTEGER DEFAULT 0, rfc TEXT, especialidades TEXT, observacion TEXT);
     CREATE TABLE IF NOT EXISTS usuarios(id {id}, correo TEXT UNIQUE, sal TEXT, hash TEXT,
       nombre TEXT, rol TEXT, empresa_id INTEGER, activo INTEGER DEFAULT 1, correo_ok INTEGER DEFAULT 1,
   acepto_aviso TEXT);
@@ -103,7 +141,11 @@ TABLAS = """
       empresa_id INTEGER, obra_id INTEGER, dano TEXT, donde TEXT, estado TEXT, municipio TEXT, urgencia TEXT,
       foto TEXT, foto_despues TEXT, paso TEXT, constructora_id INTEGER, telefono TEXT, monto DOUBLE PRECISION,
       dias DOUBLE PRECISION, motivo TEXT, plano_id INTEGER, asignado_id INTEGER, conceptos TEXT, garantia INTEGER, visita TEXT,
-      atendido TEXT, calificacion INTEGER, resena TEXT);
+      atendido TEXT, calificacion INTEGER, resena TEXT, nota TEXT, seguimiento TEXT);
+    CREATE TABLE IF NOT EXISTS eventos(id {id}, fecha TEXT, dano_id INTEGER, empresa_id INTEGER, paso TEXT);
+    CREATE TABLE IF NOT EXISTS trabajos(id {id}, empresa_id INTEGER, foto TEXT, titulo TEXT);
+    CREATE TABLE IF NOT EXISTS archivos(nombre TEXT PRIMARY KEY, bytes INTEGER);
+    CREATE TABLE IF NOT EXISTS embudo(dia TEXT, paso TEXT, n INTEGER, UNIQUE(dia, paso));
     CREATE TABLE IF NOT EXISTS interesados(id {id}, fecha TEXT, nombre TEXT, empresa TEXT, telefono TEXT,
       correo TEXT, mensaje TEXT, atendido INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS denuncias(id {id}, fecha TEXT, dano_id INTEGER, usuario_id INTEGER,
@@ -138,7 +180,9 @@ class Plataforma:
         for tabla, columna in (("usuarios", "correo_ok INTEGER DEFAULT 1"), ("usuarios", "acepto_aviso TEXT"),
                                ("danos", "asignado_id INTEGER"), ("danos", "conceptos TEXT"),
                                ("danos", "garantia INTEGER"), ("danos", "visita TEXT"), ("danos", "atendido TEXT"),
-                               ("danos", "calificacion INTEGER"), ("danos", "resena TEXT")):
+                               ("danos", "calificacion INTEGER"), ("danos", "resena TEXT"), ("danos", "nota TEXT"),
+                               ("danos", "seguimiento TEXT"), ("empresas", "rfc TEXT"),
+                               ("empresas", "especialidades TEXT"), ("empresas", "observacion TEXT")):
             try:
                 self._q(f"SELECT {columna.split()[0]} FROM {tabla} LIMIT 1")
             except Exception:
@@ -190,6 +234,8 @@ class Plataforma:
         u = self._uno("SELECT id,correo,nombre,rol,empresa_id,activo,correo_ok FROM usuarios WHERE id=?", uid)
         if u and u["empresa_id"]:
             u["empresa"] = self._uno("SELECT * FROM empresas WHERE id=?", u["empresa_id"])
+            if u["rol"] != "dueno":
+                u["empresa"].pop("rfc")
         return u
 
     @staticmethod
@@ -250,7 +296,14 @@ class Plataforma:
             raise Error("Entra a tu cuenta.", 401)
         self._usa_codigo(u["id"], "confirmar", codigo)
         self._cambia("usuarios", u["id"], correo_ok=1)
+        if u["rol"] == "dueno":
+            self._avisa_admin("SIVIA: una constructora espera revisión",
+                              "Entra a SIVIA como administrador y abre «Constructoras».")
         return self.usuario(u["id"])
+
+    def _avisa_admin(self, asunto, texto):
+        for a in self._q("SELECT correo FROM usuarios WHERE rol='admin' AND activo=1"):
+            self.enviar(a["correo"], asunto, texto)
 
     def reenviar(self, u):
         if not u:
@@ -280,14 +333,17 @@ class Plataforma:
         self._q("DELETE FROM sesiones WHERE usuario_id=?", u["id"])
         self.fallos.pop(correo, None)
 
-    def alta_constructora(self, empresa, estado, municipios, telefono, nombre, correo, clave, acepta_aviso=False):
+    def alta_constructora(self, empresa, estado, municipios, telefono, nombre, correo, clave, acepta_aviso=False,
+                          rfc=None, especialidades=None):
         self._exige_aviso(acepta_aviso)
+        rfc, especialidades = _rfc(rfc), _especialidades(especialidades)
         empresa = _texto(empresa, "el nombre de la empresa")
         if estado not in ESTADOS:
             raise Error("Elige un estado.")
         municipios, telefono = _texto(municipios, "los municipios donde trabajas", 500), _telefono(telefono)
         nombre, correo = self._valida_cuenta(nombre, correo, clave)
-        eid = self._nuevo("empresas", nombre=empresa, estado=estado, municipios=municipios, telefono=telefono)
+        eid = self._nuevo("empresas", nombre=empresa, estado=estado, municipios=municipios, telefono=telefono,
+                          rfc=rfc, especialidades=especialidades)
         return self._crear_usuario(nombre, correo, clave, "dueno", eid)
 
     def verificar(self, empresa_id, valor=True):
@@ -349,12 +405,22 @@ class Plataforma:
         salida = io.BytesIO()
         limpia.save(salida, "JPEG", quality=88, exif=b"")
         self.almacen.guardar(nombre, salida.getvalue())
+        self._nuevo("archivos", nombre=nombre, bytes=len(salida.getvalue()))
         return nombre
+
+    def _borra_archivo(self, nombre):
+        self.almacen.borrar(nombre)
+        self._q("DELETE FROM archivos WHERE nombre=?", nombre)
 
     def leer_archivo(self, nombre):
         return self.almacen.leer(nombre)
 
     def puede_ver_archivo(self, u, nombre):
+        # las fotos de trabajos de una constructora aprobada son públicas; antes, solo las ven ella y el administrador
+        t = self._uno("SELECT t.empresa_id, e.verificada FROM trabajos t JOIN empresas e ON e.id=t.empresa_id "
+                      "WHERE t.foto=?", nombre)
+        if t:
+            return bool(t["verificada"] or (u and (u["rol"] == "admin" or u["empresa_id"] == t["empresa_id"])))
         if not u:
             return False
         if u["rol"] == "admin":      # solo la foto de algo denunciado y sin resolver, y queda anotado
@@ -414,13 +480,14 @@ class Plataforma:
             d["conceptos"] = json.loads(d["conceptos"] or "[]")
             d["garantia_hasta"] = self._fin_garantia(d)
             if u["rol"] in EMPRESA and not d["empresa_id"] and d["paso"] not in CON_CONTACTO:
-                d["donde"] = d["telefono"] = None          # hasta aceptar, sin dirección ni teléfono
+                d["donde"] = d["telefono"] = d["nota"] = None          # hasta aceptar, sin dirección ni teléfono
             if u["rol"] == "cuadrilla":
                 d["telefono"] = d["monto"] = d["dias"] = None   # va al lugar; no habla de dinero
                 d["conceptos"] = []
             if u["rol"] == "particular":
                 d.pop("asignado_id")
             else:
+                d.pop("seguimiento")
                 d["asignado"] = asignados.get(d["asignado_id"])
             d.pop("autor_id")
             salida.append(d)
@@ -459,7 +526,10 @@ class Plataforma:
         rid = self._nuevo("danos", creado=datetime.now().isoformat(timespec="minutes"), autor_id=u["id"],
                           empresa_id=u["empresa_id"], obra_id=obra and obra["id"], dano=tipo, donde=donde,
                           estado=estado, municipio=municipio, urgencia=DANOS[tipo][0],
-                          foto=self._imagen(x.get("foto")), paso="guardado")
+                          foto=self._imagen(x.get("foto")), paso="guardado",
+                          nota=str(x.get("nota") or "").strip()[:500] or None)
+        if u["rol"] == "particular":
+            self.contar("guardado")
         self._anota(u["empresa_id"], u, f"guardó daño {rid} en obra")
         return self._presenta(u, self._uno("SELECT * FROM danos WHERE id=?", rid))
 
@@ -565,6 +635,12 @@ class Plataforma:
         elif nombre == "contratar":
             exige(particular, "cotizado")
             c = dict(paso="contratado")
+        elif nombre == "compartir":
+            exige(particular)
+            c = dict(seguimiento=d["seguimiento"] or secrets.token_urlsafe(16))
+        elif nombre == "descompartir":
+            exige(particular)
+            c = dict(seguimiento=None)
         elif nombre == "entregar":
             exige(particular and vial, "guardado")
             c = dict(paso="entregado")
@@ -596,6 +672,12 @@ class Plataforma:
             self._cambia("danos", rid, **c)
         self._anota(u["empresa_id"], u, f"{nombre} en daño {rid}")
         nuevo = self._uno("SELECT * FROM danos WHERE id=?", rid)
+        if nuevo["paso"] != paso:
+            self._nuevo("eventos", fecha=datetime.now().isoformat(timespec="minutes"), dano_id=rid,
+                        empresa_id=nuevo["constructora_id"] or d["constructora_id"],
+                        paso="rechazado" if nombre == "rechazar" else nuevo["paso"])
+        if nombre == "pedir":
+            self.contar("solicitado")
         self._avisa(u, nombre, d, nuevo)
         if nombre == "rechazar":
             return {"id": rid, "paso": "rechazado"}
@@ -649,10 +731,10 @@ class Plataforma:
             raise Error("Esa denuncia ya se atendió.", 404)
         if borrar:
             d = self._uno("SELECT foto,foto_despues FROM danos WHERE id=?", n["dano_id"])
-            for tabla, campo in (("medidas", "dano_id"), ("testigos", "dano_id"), ("danos", "id")):
+            for tabla, campo in (("medidas", "dano_id"), ("testigos", "dano_id"), ("eventos", "dano_id"), ("danos", "id")):
                 self._q(f"DELETE FROM {tabla} WHERE {campo}=?", n["dano_id"])
             for nombre in filter(None, (d["foto"], d["foto_despues"])):
-                self.almacen.borrar(nombre)
+                self._borra_archivo(nombre)
         self._cambia("denuncias", nid, resuelta="borrado" if borrar else "descartada")
         self._anota_admin(u, f"denuncia {nid}: {'borró el daño' if borrar else 'descartó'} {n['dano_id']}")
 
@@ -682,13 +764,100 @@ class Plataforma:
         salida = []
         for e in self._q("SELECT * FROM empresas WHERE verificada=1 AND estado=? ORDER BY nombre", estado):
             if _norma(municipio) in [_norma(m) for m in e["municipios"].split(",")]:
-                n = self._uno("SELECT COUNT(*) n FROM danos WHERE constructora_id=? AND paso='cerrado'", e["id"])["n"]
-                r = self._q("SELECT calificacion,resena FROM danos WHERE constructora_id=? AND calificacion IS NOT NULL "
-                            "ORDER BY id DESC", e["id"])
-                salida.append({"id": e["id"], "nombre": e["nombre"], "trabajos": n, "opiniones": len(r),
-                               "estrellas": round(sum(f["calificacion"] for f in r) / len(r), 1) if r else None,
-                               "resenas": [f["resena"] for f in r if f["resena"]][:2]})
-        return salida
+                salida.append(self._ficha_publica(e, 2))
+        return sorted(salida, key=lambda e: (-(e["estrellas"] or 0), -e["trabajos"], e["nombre"]))
+
+    def _ficha_publica(self, e, resenas):
+        n = self._uno("SELECT COUNT(*) n FROM danos WHERE constructora_id=? AND paso='cerrado'", e["id"])["n"]
+        r = self._q("SELECT calificacion,resena FROM danos WHERE constructora_id=? AND calificacion IS NOT NULL "
+                    "ORDER BY id DESC", e["id"])
+        return {"id": e["id"], "nombre": e["nombre"], "trabajos": n, "opiniones": len(r),
+                "especialidades": [x for x in (e["especialidades"] or "").split(",") if x],
+                "estrellas": round(sum(f["calificacion"] for f in r) / len(r), 1) if r else None,
+                "resenas": [f["resena"] for f in r if f["resena"]][:resenas]}
+
+    def perfil(self, empresa_id):
+        """Lo que cualquiera puede ver de una constructora aprobada. Sin teléfono ni RFC."""
+        e = self._uno("SELECT * FROM empresas WHERE id=? AND verificada=1", empresa_id)
+        if not e:
+            raise Error("No existe esa constructora, o todavía no está aprobada.", 404)
+        return {**self._ficha_publica(e, 10), "estado": e["estado"], "municipios": e["municipios"],
+                "fotos": self._trabajos(e["id"]),
+                "horas_respuesta": self._metricas(e["id"])["horas_respuesta"]}
+
+    def _trabajos(self, empresa_id):
+        return self._q("SELECT id,foto,titulo FROM trabajos WHERE empresa_id=? ORDER BY id", empresa_id)
+
+    def trabajos(self, u):
+        self._sesion_requerida(u, *EMPRESA)
+        return self._trabajos(u["empresa_id"])
+
+    def agregar_trabajo(self, u, titulo, imagen):
+        self._sesion_requerida(u, "dueno")
+        titulo = _texto(titulo, "qué trabajo es", 80)
+        if len(self._trabajos(u["empresa_id"])) >= FOTOS_DE_TRABAJOS:
+            raise Error(f"Puedes mostrar hasta {FOTOS_DE_TRABAJOS} fotos. Quita una para subir otra.")
+        self.limitar(f"subida:{u['id']}", SUBIDAS_AL_DIA, 86400)
+        self._nuevo("trabajos", empresa_id=u["empresa_id"], foto=self._imagen(imagen), titulo=titulo)
+        self._anota(u["empresa_id"], u, "agregó una foto al perfil")
+        return self._trabajos(u["empresa_id"])
+
+    def quitar_trabajo(self, u, tid):
+        self._sesion_requerida(u, "dueno")
+        t = self._uno("SELECT * FROM trabajos WHERE id=? AND empresa_id=?", tid, u["empresa_id"])
+        if not t:
+            raise Error("No existe esa foto.", 404)
+        self._q("DELETE FROM trabajos WHERE id=?", tid)
+        self._borra_archivo(t["foto"])
+        self._anota(u["empresa_id"], u, "quitó una foto del perfil")
+        return self._trabajos(u["empresa_id"])
+
+    # ---------- métricas ----------
+    def _metricas(self, empresa_id=None):
+        """Embudo de los últimos 90 días, de una empresa o de todas. Los eventos se registran desde el 30-dic-2026."""
+        desde = (datetime.now() - timedelta(days=DIAS_METRICAS)).isoformat(timespec="minutes")
+        filtro, valores = ("AND empresa_id=? ", [empresa_id]) if empresa_id else ("AND empresa_id IS NOT NULL ", [])
+        return _embudo_solicitudes(self._q("SELECT dano_id,empresa_id,paso,fecha FROM eventos WHERE fecha>=? " + filtro +
+                                           "ORDER BY id", desde, *valores))
+
+    def metricas(self, u):
+        self._sesion_requerida(u, *EMPRESA)
+        mes = date.today().replace(day=1).isoformat()
+        contratado = self._uno("SELECT COALESCE(SUM(monto),0) AS n FROM danos WHERE constructora_id=? AND id IN "
+                               "(SELECT dano_id FROM eventos WHERE empresa_id=? AND paso='contratado' "
+                               "GROUP BY dano_id HAVING MIN(fecha)>=?)", u["empresa_id"], u["empresa_id"], mes)["n"]
+        return {**self._metricas(u["empresa_id"]), "contratado_mes": contratado, "dias": DIAS_METRICAS}
+
+    def contar(self, paso):
+        """Suma uno al conteo del día. No guarda quién ni desde dónde."""
+        if paso not in EMBUDO:
+            raise Error("Paso desconocido.")
+        self._q("INSERT INTO embudo VALUES(?,?,1) ON CONFLICT(dia,paso) DO UPDATE SET n=embudo.n+1",
+                date.today().isoformat(), paso)
+
+    def negocio(self, u):
+        """Cifras generales para el administrador; ningún dato de personas."""
+        self._sesion_requerida(u, "admin")
+        desde = (date.today() - timedelta(days=30)).isoformat()
+        embudo = {f["paso"]: int(f["n"]) for f in
+                  self._q("SELECT paso, SUM(n) AS n FROM embudo WHERE dia>=? GROUP BY paso", desde)}
+        espacio = self._uno("SELECT COUNT(*) AS n, COALESCE(SUM(bytes),0) AS bytes FROM archivos")
+        cuenta = lambda sql: self._uno(f"SELECT COUNT(*) AS n FROM {sql}")["n"]
+        return {"solicitudes": self._metricas(), "dias": DIAS_METRICAS, "embudo": {p: embudo.get(p, 0) for p in EMBUDO},
+                "particulares": cuenta("usuarios WHERE rol='particular' AND correo_ok=1"),
+                "aprobadas": cuenta("empresas WHERE verificada=1"), "por_revisar": cuenta("empresas WHERE verificada=0"),
+                "archivos": espacio["n"], "bytes": int(espacio["bytes"])}
+
+    # ---------- seguimiento con enlace ----------
+    def seguimiento(self, clave):
+        """Lo que ve quien recibe el enlace: el avance. Sin foto, dirección, teléfono, nombres ni montos."""
+        d = self._uno("SELECT * FROM danos WHERE seguimiento=?", str(clave))
+        if not d:
+            raise Error("Este enlace no existe o su dueño dejó de compartirlo.", 404)
+        fechas = self._q("SELECT paso,fecha FROM eventos WHERE dano_id=? ORDER BY id", d["id"])
+        return {"folio": f"SIVIA-{d['id']:05d}", "dano": d["dano"], "categoria": DANOS[d["dano"]][1],
+                "municipio": d["municipio"], "estado": d["estado"], "paso": d["paso"], "creado": d["creado"][:10],
+                "historial": [{"paso": f["paso"], "fecha": f["fecha"][:10]} for f in fechas if f["paso"] != "rechazado"]}
 
     def crear_obra(self, u, nombre, municipio):
         self._sesion_requerida(u, *EMPRESA)
@@ -732,10 +901,17 @@ class Plataforma:
         self._q("DELETE FROM sesiones WHERE usuario_id=?", uid)
         self._anota(u["empresa_id"], u, f"{'reactivó' if activo else 'dio de baja'} a {otro['nombre']}")
 
-    def editar_empresa(self, u, municipios, telefono):
+    def editar_empresa(self, u, municipios, telefono, rfc=None, especialidades=None):
         self._sesion_requerida(u, "dueno")
-        self._cambia("empresas", u["empresa_id"], municipios=_texto(municipios, "los municipios", 500),
-                     telefono=_telefono(telefono))
+        c = dict(municipios=_texto(municipios, "los municipios", 500), telefono=_telefono(telefono))
+        antes, rfc = u["empresa"], _rfc(rfc)
+        if rfc and rfc != antes["rfc"]:
+            if antes["verificada"] and antes["rfc"]:      # con ese RFC se aprobó
+                raise Error("Tu empresa ya se aprobó con otro RFC. Escríbenos para cambiarlo.", 409)
+            c["rfc"] = rfc
+        if especialidades is not None:
+            c["especialidades"] = _especialidades(especialidades)
+        self._cambia("empresas", u["empresa_id"], **c)
         self._anota(u["empresa_id"], u, "cambió los datos de la empresa")
 
     def bitacora(self, u):
@@ -760,8 +936,28 @@ class Plataforma:
 
     def empresas_admin(self, u):
         self._sesion_requerida(u, "admin")
-        return self._q("SELECT e.*, u.correo, u.nombre AS dueno FROM empresas e JOIN usuarios u "
-                       "ON u.empresa_id=e.id AND u.rol='dueno' ORDER BY e.verificada, e.id DESC")
+        filas = self._q("SELECT e.*, u.correo, u.correo_ok, u.nombre AS dueno FROM empresas e JOIN usuarios u "
+                        "ON u.empresa_id=e.id AND u.rol='dueno' ORDER BY e.verificada, e.id DESC")
+        fotos_de = {}
+        for t in self._q("SELECT empresa_id,foto,titulo FROM trabajos ORDER BY id"):
+            fotos_de.setdefault(t.pop("empresa_id"), []).append(t)
+        return [{**e, "fotos": fotos_de.get(e["id"], [])} for e in filas]
+
+    def _avisa_dueno(self, empresa_id, asunto, texto):
+        for f in self._q("SELECT correo FROM usuarios WHERE empresa_id=? AND rol='dueno' AND activo=1", empresa_id):
+            self.enviar(f["correo"], asunto, texto)
+
+    def observar(self, u, empresa_id, texto):
+        """Le dice a la constructora qué le falta para aprobarla."""
+        self._sesion_requerida(u, "admin")
+        e = self._uno("SELECT verificada FROM empresas WHERE id=?", empresa_id)
+        if not e or e["verificada"]:
+            raise Error("Esa empresa no está en revisión.", 404)
+        texto = _texto(texto, "qué le falta", 300)
+        self._cambia("empresas", empresa_id, observacion=texto)
+        self._anota(empresa_id, u, "pidió datos a la empresa")
+        self._avisa_dueno(empresa_id, "SIVIA: falta algo para aprobar tu constructora",
+                          f"Al revisar tu empresa nos faltó: {texto}\nEntra a SIVIA y complétalo en «Empresa».")
 
     def verificar_admin(self, u, empresa_id, valor):
         self._sesion_requerida(u, "admin")
@@ -769,6 +965,10 @@ class Plataforma:
             raise Error("No existe esa empresa.", 404)
         self.verificar(empresa_id, bool(valor))
         self._anota(empresa_id, u, "aprobó la empresa" if valor else "suspendió la empresa")
+        if valor:
+            self._cambia("empresas", empresa_id, observacion=None)
+            self._avisa_dueno(empresa_id, "SIVIA: tu constructora ya está aprobada",
+                              "Desde ahora apareces para los clientes de tus municipios. Entra a SIVIA para ver tu perfil.")
 
     def _anota_admin(self, u, accion):
         self._nuevo("bitacora", fecha=datetime.now().isoformat(timespec="minutes"), empresa_id=None,
@@ -804,9 +1004,8 @@ class Plataforma:
                     nombre=_texto(x.get("nombre"), "tu nombre", 80), empresa=_texto(x.get("empresa"), "tu empresa"),
                     telefono=_telefono(x.get("telefono")), correo=correo,
                     mensaje=str(x.get("mensaje") or "").strip()[:500])
-        for a in self._q("SELECT correo FROM usuarios WHERE rol='admin' AND activo=1"):
-            self.enviar(a["correo"], "SIVIA: una constructora pidió una demostración",
-                        "Entra a SIVIA como administrador y abre «Interesados».")
+        self._avisa_admin("SIVIA: una constructora pidió una demostración",
+                          "Entra a SIVIA como administrador y abre «Interesados».")
 
     @staticmethod
     def _exige_datos(acepta):

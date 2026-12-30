@@ -1,6 +1,6 @@
 // Tutorial paso a paso y asistente «Siv». El asistente responde con textos preparados: no usa IA ni manda nada fuera.
 const $ = s => document.querySelector(s);
-let rolActual = () => "visitante", paso = null;
+let rolActual = () => "visitante", contacto = () => "", paso = null;
 
 const AYUDA = ["", "#abre", "¿Dudas?", "Pregúntale a Siv; te lleva a cada función."];
 const TOUR = {
@@ -14,7 +14,7 @@ const TOUR = {
   supervisor: [["solicitudes", "[data-t=tablero]", "Tus solicitudes", "De izquierda a derecha: por responder, en cotización, en obra y atendidas."],
     ["", '#menu a[href="#obras"]', "Tus obras", "Registra daños dentro de cada obra."], AYUDA],
   dueno: [["resumen", "[data-t=cifras]", "Lo pendiente", "Lo que falta responder y lo urgente."],
-    ["resumen", "[data-t=grafica]", "Cómo van", "Cuántos registros hay en cada etapa."],
+    ["resumen", "[data-t=embudo]", "Cuánto te rinde", "De las solicitudes que recibes, cuántas cotizas, cuántas contratas y en cuánto respondes."],
     ["", '#menu a[href="#equipo"]', "Tu equipo", "Da de alta o de baja a tus supervisores."], AYUDA],
   cuadrilla: [["tareas", "[data-t=tareas]", "Tus tareas", "Abre un trabajo y, al terminar, sube la foto del después."], AYUDA],
   admin: [["aprobar", "[data-t=aprobar]", "Aprobar constructoras", "Revisa sus datos: solo las aprobadas aparecen a los clientes."], AYUDA],
@@ -73,6 +73,11 @@ export function tutorialSiEsNuevo() {
 
 // [palabras, respuesta, pantalla a la que puede llevar]
 const SABE = [
+  [/seguimiento|compart|enlace|folio|estado de mi/, "Abre tu registro y toca «Compartir seguimiento»: quien reciba el enlace ve el avance sin cuenta, pero no tu foto, dirección ni teléfono.", "mias"],
+  [/garant/, "Si el trabajo tiene garantía vigente, abre el registro y usa «Pedir garantía». La constructora recibe el aviso.", "mias"],
+  [/calific|estrella|opini|rese/, "Cuando la constructora marca el trabajo como atendido, puedes darle de 1 a 5 estrellas desde el registro.", "mias"],
+  [/moneda|regla|milimetr|milímetr/, "En una grieta elige «Medir con una foto»: marca la moneda, luego el ancho de la grieta, y SIVIA calcula los milímetros aproximados.", "mias"],
+  [/instalar|celular|aplicaci|\bapp\b/, "En el menú de tu navegador elige «Instalar» o «Agregar a pantalla de inicio». Se abre como una aplicación.", null],
   [/911|emergencia|derrumb|se (está )?cay|olor a gas|peligro/, "Si hay peligro, aléjate y llama al 911. Después registra el daño.", null],
   [/segur|aguanta|habitar|dictam/, "No puedo decir si una construcción es segura: eso lo determina un ingeniero. Puedo ayudarte a pedir la revisión.", "mias"],
   [/grieta|medir|medida|crec/, "Pon una regla junto a la grieta y anota el ancho siempre en el mismo punto, desde «Ver detalle». Si crece, pide revisión.", "mias"],
@@ -106,17 +111,18 @@ function preguntar(q) {
   // solo se ofrece llevar a donde esta cuenta puede entrar
   const puede = ruta => ruta && (ruta === "privacidad" || (ruta === "recuperar" && rolActual() === "visitante") || $(`#menu a[href="#${ruta}"]`));
   setTimeout(() => r ? decir(r[1], false, puede(r[2]) ? r[2] : null)
-    : decir("Aún no sé eso. Puedo ayudarte con: reportar, grietas, pedir constructora, cotizaciones, planos, contraseña y privacidad."), 300);
+    : decir(`Aún no sé eso. Puedo ayudarte con: reportar, grietas, pedir constructora, cotizaciones, seguimiento, planos, contraseña y privacidad.${contacto() ? ` Si prefieres hablar con una persona, escribe a ${contacto()}.` : ""}`), 300);
 }
 
-export function iniciarGuia(rol) {
+export function iniciarGuia(rol, correo) {
   rolActual = rol;
+  contacto = correo;
   $("#tutorial").onclick = () => mostrar(0);
   $("#abre").onclick = () => {
     $("#chat").hidden = !$("#chat").hidden;
     if (!$("#charla").childElementCount) decir("Hola, soy Siv. ¿Qué quieres hacer?");
   };
-  for (const t of ["¿Cómo reporto?", "¿Es seguro mi muro?", "Pedir constructora", "Olvidé mi contraseña"]) {
+  for (const t of ["¿Cómo reporto?", "¿Es seguro mi muro?", "Pedir constructora", "Compartir seguimiento", "Olvidé mi contraseña"]) {
     $("#chips").append(Object.assign(document.createElement("button"), { type: "button", textContent: t, onclick: () => preguntar(t) }));
   }
   $("#pregunta").onsubmit = e => {

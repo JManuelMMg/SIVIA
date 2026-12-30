@@ -814,3 +814,177 @@ def test_pedir_demostracion_la_ve_solo_el_administrador(p, ana):
     i = p.interesados(a)[0]
     p.atender_interesado(a, i["id"], True)
     assert p.interesados(a)[0]["atendido"] == 1
+
+
+# --- alta, perfil público, métricas y seguimiento ---
+def test_el_rfc_y_los_trabajos_se_validan(p):
+    alta = lambda n, **k: p.alta_constructora(f"E{n}", "Jalisco", "Zapopan", "3300000000", "D", f"e{n}@ejemplo.test",
+                                              CLAVE, acepta_aviso=True, **k)
+    for malo in ({"rfc": "123"}, {"especialidades": ["Magia"]}, {"especialidades": "Grietas y resanes"}):
+        with pytest.raises(Error):
+            alta(1, **malo)
+    e = alta(1, rfc="abc-010203-xy1", especialidades=["Grietas y resanes"])["empresa"]
+    assert e["rfc"] == "ABC010203XY1" and e["especialidades"] == "Grietas y resanes"
+
+
+def test_el_rfc_solo_lo_ve_el_dueno_y_no_cambia_ya_aprobado(p):
+    d = constructora(p)
+    p.editar_empresa(d, "Zapopan", "3300000000", "ABC010203XY1", [])
+    d = p.usuario(d["id"])
+    p.editar_empresa(d, "Zapopan", "3300000000")            # sin tocarlo se conserva
+    assert p.usuario(d["id"])["empresa"]["rfc"] == "ABC010203XY1"
+    with pytest.raises(Error):
+        p.editar_empresa(d, "Zapopan", "3300000000", "ZZZ010203XY1")
+    assert "rfc" not in p.usuario(supervisor(p, d)["id"])["empresa"]
+    assert "ABC010203XY1" not in json.dumps([p.perfil(d["empresa_id"]), p.constructoras("Jalisco", "Zapopan")])
+
+
+def test_perfil_publico_solo_de_aprobadas_y_sus_fotos(p, ana):
+    d = constructora(p, verificar=False)
+    otro = constructora(p, 2)
+    f = p.agregar_trabajo(d, "Losa", foto())[0]
+    with pytest.raises(Error):
+        p.perfil(d["empresa_id"])
+    assert p.puede_ver_archivo(d, f["foto"])
+    assert not any(p.puede_ver_archivo(u, f["foto"]) for u in (None, ana, otro))
+    p.verificar(d["empresa_id"])
+    assert p.puede_ver_archivo(None, f["foto"])
+    perfil = p.perfil(d["empresa_id"])
+    assert perfil["fotos"][0]["titulo"] == "Losa" and "telefono" not in perfil
+    with pytest.raises(Error):
+        p.quitar_trabajo(otro, f["id"])
+    with pytest.raises(Error):
+        p.agregar_trabajo(ana, "x", foto())
+    assert p.quitar_trabajo(d, f["id"]) == [] and not p._q("SELECT * FROM archivos")
+    with pytest.raises(FileNotFoundError):
+        p.leer_archivo(f["foto"])
+
+
+def test_tope_de_fotos_del_perfil(p):
+    d = constructora(p)
+    for i in range(datos.FOTOS_DE_TRABAJOS):
+        p.agregar_trabajo(d, f"T{i}", foto())
+    with pytest.raises(Error):
+        p.agregar_trabajo(d, "de más", foto())
+
+
+def test_el_administrador_pide_lo_que_falta_y_avisa(p, ana):
+    d = constructora(p, verificar=False)
+    a = admin(p)
+    with pytest.raises(Error):
+        p.observar(ana, d["empresa_id"], "x")
+    p.buzon.clear()
+    p.observar(a, d["empresa_id"], "Sube tu constancia")
+    assert p.buzon[-1][0] == d["correo"] and p.usuario(d["id"])["empresa"]["observacion"] == "Sube tu constancia"
+    p.verificar_admin(a, d["empresa_id"], True)
+    assert "aprob" in p.buzon[-1][1] or "apareces" in p.buzon[-1][1]
+    assert p.usuario(d["id"])["empresa"]["observacion"] is None
+    with pytest.raises(Error):
+        p.observar(a, d["empresa_id"], "ya no")
+
+
+def test_se_avisa_al_administrador_cuando_hay_una_empresa_por_revisar(p):
+    a = admin(p)
+    p.buzon.clear()
+    constructora(p, verificar=False)
+    assert p.buzon[-1][0] == a["correo"]
+
+
+def test_metricas_del_embudo_por_empresa(p, ana):
+    d, otro = constructora(p), constructora(p, 2)
+    uno, dos = pedir(p, ana, dano(p, ana), d), pedir(p, ana, dano(p, ana), d)
+    p.accion(d, dos["id"], "rechazar", {"motivo": "lejos"})
+    p.accion(d, uno["id"], "aceptar", {})
+    p.accion(d, uno["id"], "cotizar", {"monto": 500, "dias": 2})
+    p.accion(d, uno["id"], "cotizar", {"monto": 700, "dias": 2})       # corregir no cuenta dos veces
+    p.accion(ana, uno["id"], "contratar", {})
+    m = p.metricas(d)
+    assert (m["recibidas"], m["cotizadas"], m["contratadas"], m["contratado_mes"]) == (2, 1, 1, 700)
+    assert m["horas_respuesta"] is not None and p.metricas(otro)["recibidas"] == 0
+    with pytest.raises(Error):
+        p.metricas(ana)
+
+
+def test_el_tiempo_de_respuesta_se_promedia_en_horas():
+    e = lambda dano_id, paso, fecha: {"dano_id": dano_id, "empresa_id": 1, "paso": paso, "fecha": fecha}
+    m = datos._embudo_solicitudes([e(1, "solicitado", "2026-12-01T10:00"), e(1, "aceptado", "2026-12-01T12:00"),
+                                   e(2, "solicitado", "2026-12-01T10:00"), e(2, "rechazado", "2026-12-01T14:00"),
+                                   e(3, "atendido", "2026-12-02T10:00")])
+    assert m == {"recibidas": 2, "cotizadas": 0, "contratadas": 0, "atendidas": 0, "horas_respuesta": 3.0}
+
+
+def test_negocio_es_solo_del_administrador_y_cuenta_sin_datos_personales(p, ana):
+    a = admin(p)
+    dano(p, ana)
+    p.contar("foto")
+    p.contar("foto")
+    n = p.negocio(a)
+    assert n["embudo"] == {"camara": 0, "foto": 2, "guardado": 1, "solicitado": 0}
+    assert n["archivos"] == 1 and n["bytes"] > 0 and "ana@ejemplo.test" not in json.dumps(n)
+    for u in (ana, constructora(p)):
+        with pytest.raises(Error):
+            p.negocio(u)
+
+
+def test_el_enlace_de_seguimiento_no_revela_datos_y_se_apaga(p, ana):
+    d = constructora(p)
+    r = dano(p, ana, nota="el portón azul")
+    clave = p.accion(ana, r["id"], "compartir", {})["seguimiento"]
+    assert p.accion(ana, r["id"], "compartir", {})["seguimiento"] == clave
+    pedir(p, ana, r, d)
+    s = p.seguimiento(clave)
+    texto = json.dumps(s, ensure_ascii=False)
+    assert s["paso"] == "solicitado" and s["historial"][0]["paso"] == "solicitado"
+    assert not any(x in texto for x in ("Calle Falsa", "3311112222", "portón", ".jpg", "Ana", "Obras 1"))
+    assert "seguimiento" not in p.lista_danos(d)[0]
+    with pytest.raises(Error):
+        p.accion(d, r["id"], "compartir", {})
+    p.accion(ana, r["id"], "descompartir", {})
+    with pytest.raises(Error):
+        p.seguimiento(clave)
+
+
+def test_la_nota_se_oculta_hasta_aceptar(p, ana):
+    d = constructora(p)
+    r = pedir(p, ana, dano(p, ana, nota="el portón azul"), d)
+    assert p.lista_danos(d)[0]["nota"] is None
+    assert p.accion(d, r["id"], "aceptar", {})["nota"] == "el portón azul"
+
+
+def test_mejor_calificadas_primero(p, ana):
+    constructora(p, 1)
+    d = constructora(p, 2)
+    r = pedir(p, ana, dano(p, ana), d)
+    p.accion(d, r["id"], "aceptar", {})
+    p.accion(d, r["id"], "cotizar", {"monto": 5, "dias": 1})
+    p.accion(ana, r["id"], "contratar", {})
+    p.accion(d, r["id"], "atender", {"foto": foto()})
+    p.accion(ana, r["id"], "calificar", {"estrellas": 5})
+    assert [e["nombre"] for e in p.constructoras("Jalisco", "Zapopan")] == ["Obras 2", "Obras 1"]
+
+
+def test_http_paginas_publicas_y_conteo(url):
+    assert http(f"{url}/api/salud")[0] == 200
+    assert http(f"{url}/api/seguimiento/{'x' * 22}")[0] == 404
+    assert http(f"{url}/api/constructoras/99")[0] == 404
+    assert http(f"{url}/api/paso", {"paso": "camara"})[0] == 200
+    assert http(f"{url}/api/paso", {"paso": "guardado"})[0] == 400
+    assert http(f"{url}/api/admin/negocio")[0] == 401
+    cookie = cuenta_web(url)
+    assert http(f"{url}/api/metricas", cookie=cookie)[0] == 403
+
+
+def test_http_la_pagina_se_revalida_y_los_datos_no_se_guardan(url):
+    _, _, h = http(f"{url}/app.js")
+    pedido = urllib.request.Request(f"{url}/app.js", headers={"If-None-Match": f"W/{h['ETag']}"})
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(pedido)
+    assert e.value.code == 304 and h["Cache-Control"] == "no-cache"
+    assert http(f"{url}/api/yo")[2]["Cache-Control"] == "no-store"
+    assert http(f"{url}/manifest.webmanifest")[2]["Content-Type"].startswith("application/manifest+json")
+
+
+def test_lo_que_guarda_el_navegador_sin_conexion_existe_y_no_son_datos():
+    sw = (app.AQUI / "web" / "sw.js").read_text(encoding="utf-8")
+    rutas = re.findall(r'"(/[^"]*)"', re.search(r"PAGINA = \[(.*?)\]", sw).group(1))
+    assert rutas and all(r in app.WEB for r in rutas)
