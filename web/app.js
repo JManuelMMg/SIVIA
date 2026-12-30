@@ -54,11 +54,15 @@ function avisar(t) {
   reloj = setTimeout(() => { a.style.display = "none"; }, 4000);
 }
 
+let vuelta = 0;   // cambia con cada pantalla
 async function api(ruta, cuerpo) {
+  const mia = vuelta;
   const r = await fetch(ruta, cuerpo === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo),
   });
   const x = await r.json().catch(() => ({}));
+  // La persona ya se fue a otra pantalla: una lectura que llega tarde no debe pintar encima (la promesa se abandona).
+  if (cuerpo === undefined && mia !== vuelta) return new Promise(() => {});
   if (!r.ok) throw new Error(x.error || `El servidor respondió ${r.status}.`);
   return x;
 }
@@ -1069,6 +1073,7 @@ const MENUS = {
 };
 
 async function pintar() {
+  vuelta++;
   apagarCamara();
   if (dialogo.open) dialogo.close();
   const menu = MENUS[yo?.rol || "visitante"];
@@ -1085,11 +1090,11 @@ async function pintar() {
   } catch (e) { pon(vista, h("p", { class: "caja error" }, e.message)); }
 }
 
-addEventListener("hashchange", pintar);
 iniciarGuia(() => yo?.correo_ok ? yo.rol : "visitante", () => AVISO.contacto);
 navigator.serviceWorker?.register("/sw.js").catch(() => {});
 try {
   ({ usuario: yo, estados: ESTADOS, danos: DANOS, aviso: AVISO, especialidades: ESPECIALIDADES } = await api("/api/yo"));
+  addEventListener("hashchange", pintar);
   pintar();
 } catch {
   pon(vista, h("section", { class: "caja estrecha" }, h("h2", {}, "Sin conexión"), h("p", {}, "No pude comunicarme con SIVIA. Revisa tu internet e intenta otra vez."), boton("Reintentar", () => location.reload(), "principal")));

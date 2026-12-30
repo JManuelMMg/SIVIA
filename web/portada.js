@@ -33,6 +33,7 @@ export function animarPortada(raiz) {
     if (caja.bottom < 0 || caja.top > innerHeight) return;     // fuera de la vista no se gasta nada
     const p = quieto.matches ? 0 : acota(-caja.top / (tunel.offsetHeight - innerHeight || 1));
     const ancho = arcos.clientWidth, alto = arcos.clientHeight;
+    if (ancho < 40 || !alto) return;                          // oculta o sin medir todavía
     if (arcos.width !== ancho || arcos.height !== alto) { arcos.width = ancho; arcos.height = alto; ultimo = -1; }
     if (p === ultimo) return;
     ultimo = p;
