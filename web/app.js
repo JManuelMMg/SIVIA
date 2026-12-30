@@ -305,6 +305,7 @@ function condiciones() {
     punto("Calificaciones", "Solo califica quien recibió un trabajo atendido dentro de SIVIA. No se aceptan insultos ni datos personales."),
     punto("Calle pública", "La repara la autoridad. SIVIA prepara la hoja con folio, pero no la entrega por ti ni asegura una respuesta."),
     punto("Costo y disponibilidad", "Hoy el uso es gratuito. Si eso cambia para las constructoras, se avisará antes y nadie pagará sin aceptarlo. El servicio puede interrumpirse."),
+    punto("Código abierto", "El programa de SIVIA es libre, con licencia AGPL-3.0: puedes ver, usar y modificar su código desde el enlace al pie de la página. Eso no incluye los datos, fotos ni planos de las personas."),
     punto("Dudas", `Escribe a ${AVISO.contacto || "[contacto por completar]"}. Si estas condiciones cambian, se publicarán aquí.`)));
 }
 

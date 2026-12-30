@@ -84,3 +84,13 @@ el límite por persona vea la dirección real del visitante (`SIVIA_PROXIES`, sa
     python -m pytest -q test_datos.py
 
 GitHub las corre en cada cambio (`.github/workflows/pruebas.yml`).
+
+## Licencia y créditos
+
+Copyright (C) 2026 SIVIA. Programa libre con licencia **GNU AGPL-3.0** (ver `LICENSE`), sin garantía. Si publicas una
+versión modificada como servicio, debes ofrecer su código a quienes la usen y cambiar el enlace al pie de la página.
+
+- Detector: YOLO11s de [Ultralytics](https://github.com/ultralytics/ultralytics), AGPL-3.0, entrenado por el equipo.
+- Imágenes de entrenamiento: RDD2022 (Arya et al., 2022), CC BY 4.0; fotos de Mapillary y sus autores, CC BY-SA 4.0; y
+  etiquetas del equipo.
+- La licencia no cubre los datos, fotos ni planos que suben las personas.
