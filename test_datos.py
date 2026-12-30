@@ -988,3 +988,88 @@ def test_lo_que_guarda_el_navegador_sin_conexion_existe_y_no_son_datos():
     sw = (app.AQUI / "web" / "sw.js").read_text(encoding="utf-8")
     rutas = re.findall(r'"(/[^"]*)"', re.search(r"PAGINA = \[(.*?)\]", sw).group(1))
     assert rutas and all(r in app.WEB for r in rutas)
+
+
+# --- avisos, encuesta y atrasos ---
+def terminado(p, ana, d):
+    r = pedir(p, ana, dano(p, ana), d)
+    p.accion(d, r["id"], "aceptar", {})
+    p.accion(d, r["id"], "cotizar", {"monto": 5, "dias": 1})
+    p.accion(ana, r["id"], "contratar", {})
+    p.accion(d, r["id"], "atender", {"foto": foto()})
+    return r
+
+
+def test_avisos_dentro_de_la_app_sin_datos_del_cliente(p, ana):
+    d = constructora(p)
+    s = supervisor(p, d)
+    p.buzon.clear()
+    r = pedir(p, ana, dano(p, ana), d)
+    assert [b[0] for b in p.buzon] == [d["correo"]]              # al supervisor no le llega correo
+    for u in (d, s):
+        a = p.avisos(u)
+        assert a["nuevos"] == 1 and a["lista"][0]["dano_id"] == r["id"]
+        assert "Calle Falsa" not in json.dumps(a) and "3311112222" not in json.dumps(a)
+    assert p.avisos(ana) == {"nuevos": 0, "lista": []}
+    visto = p.avisos(d)["lista"][0]["id"]
+    pedir(p, ana, dano(p, ana), d)                               # llega otro mientras miraba
+    p.avisos_vistos(d, visto)
+    assert p.avisos(d)["nuevos"] == 1 and p.avisos(s)["nuevos"] == 2
+
+
+def test_apagar_los_correos_no_apaga_los_avisos_ni_los_codigos(p, ana):
+    d = constructora(p)
+    assert p.preferencias(ana, False)["avisos_correo"] == 0
+    r = pedir(p, ana, dano(p, ana), d)
+    p.buzon.clear()
+    p.accion(d, r["id"], "aceptar", {})
+    assert p.buzon == [] and p.avisos(ana)["nuevos"] == 1
+    p.recuperar(ana["correo"])
+    assert p.buzon[-1][0] == ana["correo"]
+
+
+def test_encuesta_una_vez_y_solo_tras_un_trabajo_terminado(p, ana):
+    d, a = constructora(p), admin(p)
+    s = supervisor(p, d)
+    with pytest.raises(Error):
+        p.opinar(ana, 10, "")
+    terminado(p, ana, d)
+    assert p.opinion_pendiente(d)["pendiente"] and not p.opinion_pendiente(s)["pendiente"]
+    for malo in (11, -1, "9", True, None):
+        with pytest.raises(Error):
+            p.opinar(ana, malo, "")
+    p.opinar(ana, 10, "Muy claro")
+    p.opinar(d, 3, "")
+    with pytest.raises(Error):
+        p.opinar(ana, 0, "")
+    n = p.negocio(a)
+    assert n["clientes"] == {"respuestas": 1, "nps": 100} and n["duenos"] == {"respuestas": 1, "nps": -100}
+    assert n["activas"] == 1 and [c["comentario"] for c in n["comentarios"]] == ["Muy claro"]
+    assert "ana@ejemplo.test" not in json.dumps(n)
+
+
+def test_solicitud_atrasada_despues_de_un_dia(p, ana):
+    d = constructora(p)
+    r = pedir(p, ana, dano(p, ana), d)
+    assert p.metricas(d)["atrasadas"] == []
+    p._q("UPDATE eventos SET fecha='2026-01-01T10:00' WHERE dano_id=?", r["id"])
+    assert p.metricas(d)["atrasadas"] == [r["id"]]
+    p.accion(d, r["id"], "aceptar", {})
+    assert p.metricas(d)["atrasadas"] == []
+
+
+def test_borrar_un_registro_denunciado_borra_sus_avisos(p, ana):
+    d, a = constructora(p), admin(p)
+    r = pedir(p, ana, dano(p, ana), d)
+    p.denunciar(d, r["id"], "no es un daño")
+    p.resolver_denuncia(a, p.lista_denuncias(a)[0]["id"], True)
+    assert p.avisos(d)["lista"] == []
+
+
+def test_http_avisos_y_preferencias(url):
+    assert http(f"{url}/api/avisos")[0] == 401
+    cookie = cuenta_web(url)
+    assert json.loads(http(f"{url}/api/avisos", cookie=cookie)[1])["nuevos"] == 0
+    assert http(f"{url}/api/avisos", {"hasta": "x"}, cookie)[0] == 400
+    assert json.loads(http(f"{url}/api/preferencias", {"avisos_correo": False}, cookie)[1])["avisos_correo"] == 0
+    assert http(f"{url}/api/opinion", {"puntos": 9}, cookie)[0] == 409

@@ -92,6 +92,55 @@ async function reducir(fuente, maximo = 2048) {
 }
 const sinPrefijo = url => url.split(",")[1];
 
+// ---------- avisos ----------
+async function refrescarCampana() {
+  const c = $("#campana");
+  c.hidden = !(yo?.correo_ok && yo.rol !== "admin");
+  if (c.hidden) return;
+  try {
+    const { nuevos } = await api("/api/avisos");
+    c.replaceChildren("Avisos", ...(nuevos ? [h("b", { class: "cuenta" }, String(nuevos))] : []));
+    c.setAttribute("aria-label", nuevos ? `Avisos: ${nuevos} sin ver` : "Avisos");
+  } catch { /* la pantalla ya muestra sus propios errores */ }
+}
+// Abre el registro de un aviso; al cerrarlo se refresca la pantalla de atrás.
+async function abrirRegistro(id) {
+  const d = (await api("/api/danos")).find(x => x.id === id);
+  if (!d) return avisar("Ese registro ya no está a tu cargo.");
+  detalle(d, async () => {});
+  dialogo.addEventListener("close", () => pintar(), { once: true });
+}
+$("#campana").onclick = async () => {
+  try {
+    const { lista: avisos, nuevos } = await api("/api/avisos");
+    const correo = entrada("avisos_correo", { type: "checkbox", checked: !!yo.avisos_correo });
+    correo.onchange = async () => {
+      try { yo = await api("/api/preferencias", { avisos_correo: correo.checked }); avisar(correo.checked ? "Te avisaremos también por correo." : "Ya no te enviaremos correos de avance."); }
+      catch (e) { correo.checked = !correo.checked; avisar(e.message); }
+    };
+    pon(dialogo, h("h2", {}, "Avisos"),
+      avisos.length ? h("div", { class: "lista" }, avisos.map(a => h("div", { class: `item${a.visto ? "" : " nuevo"}` }, h("span", { class: "texto" }, h("b", {}, a.texto), h("br"), h("span", { class: "gris" }, `${a.folio} · ${a.fecha.replace("T", " ")}`)), boton("Abrir", () => abrirRegistro(a.dano_id).catch(e => avisar(e.message)))))) : h("p", { class: "gris" }, "Aquí verás cuando algo cambie en tus registros."),
+      yo.rol === "supervisor" ? null : h("label", { class: "aparte" }, correo, "Avisarme también por correo"), boton("Cerrar", () => dialogo.close()));
+    dialogo.showModal();
+    if (nuevos) { await api("/api/avisos", { hasta: avisos[0].id }); refrescarCampana(); }
+  } catch (e) { avisar(e.message); }
+};
+
+// Una sola pregunta, cuando ya terminó un trabajo. «Ahora no» la esconde una semana en este navegador.
+async function encuesta(sitio) {
+  if (Date.now() < Number(localStorage.getItem("encuesta") || 0) || !(await api("/api/opinion")).pendiente) return;
+  const puntos = opciones("puntos", Array.from({ length: 11 }, (_, i) => [String(i), String(i)]), "De 0 a 10");
+  const f = formulario([h("h3", {}, "¿Qué tan probable es que recomiendes SIVIA?"), h("p", { class: "gris" }, "0 es nada probable y 10 es seguro que sí."), puntos,
+    campo("¿Qué mejorarías? (opcional)", entrada("comentario", { maxlength: "300" }))], "Enviar", async v => {
+    if (!puntos.value) throw new Error("Elige un número.");
+    await api("/api/opinion", { puntos: Number(puntos.value), comentario: v.comentario });
+    sitio.replaceChildren(h("p", { class: "caja nota", role: "status" }, "Gracias, nos ayuda a mejorar."));
+  });
+  f.append(" ", boton("Ahora no", () => { localStorage.setItem("encuesta", String(Date.now() + 7 * 864e5)); sitio.replaceChildren(); }));
+  f.classList.add("caja", "bloque", "encuesta");
+  sitio.append(f);
+}
+
 function apagarCamara() {
   camara?.getTracks().forEach(t => t.stop());
   camara = null;
@@ -281,11 +330,11 @@ function privacidad() {
   const punto = (titulo, ...textos) => [h("h3", {}, titulo), ...textos.map(t => h("p", {}, t))];
   pon(vista, h("article", { class: "caja" }, h("h2", {}, "Aviso de privacidad"),
     punto("Responsable", `${AVISO.responsable || falta}, con domicilio en ${AVISO.domicilio || falta}, es responsable de tus datos personales conforme a la Ley Federal de Protección de Datos Personales en Posesión de los Particulares.`),
-    punto("Qué datos tratamos", "Nombre, correo, contraseña (guardada cifrada), teléfono cuando pides una revisión, las fotos y planos que subes, la ubicación que escribes (estado, municipio y referencia) y las medidas, notas y cotizaciones de cada registro. De las constructoras, también su RFC, teléfono y fotos de sus trabajos.",
+    punto("Qué datos tratamos", "Nombre, correo, contraseña (guardada cifrada), teléfono cuando pides una revisión, las fotos y planos que subes, tu respuesta si contestas la encuesta (el administrador la ve sin tu nombre), la ubicación que escribes (estado, municipio y referencia) y las medidas, notas y cotizaciones de cada registro. De las constructoras, también su RFC, teléfono y fotos de sus trabajos.",
       "No pedimos datos sensibles. Al tomar fotos evita que salgan personas, placas o documentos. A las fotos les quitamos los metadatos, incluida la posición GPS."),
     punto("Para qué", "Para crear y proteger tu cuenta, guardar y dar seguimiento a tus registros, y ponerte en contacto con la constructora que tú elijas. Si pides una demostración, usamos tu nombre, empresa, teléfono y correo solo para contactarte. El RFC sirve para comprobar a la empresa y solo lo ven su dueño y el administrador. Contamos cuántas veces al día se abre la cámara, se toma una foto y se guarda un registro, sin saber de quién. Las calificaciones que escribas se muestran sin tu nombre a otros clientes. No usamos tus datos para publicidad de terceros."),
     punto("Con quién se comparten", "La constructora que elijas ve la foto, el municipio y el plano que adjuntes; tu teléfono y dirección, solo cuando acepta tu solicitud. Si alguien más reporta el mismo daño de calle, solo se muestra cuántas personas lo vieron.",
-      "Si compartes el enlace de seguimiento, quien lo tenga ve el folio, el tipo de daño, el municipio y el avance; puedes apagarlo cuando quieras. El perfil de una constructora aprobada, con sus fotos y calificaciones, es público.",
+      "Si compartes el enlace de seguimiento, quien lo tenga ve el folio, el tipo de daño, el municipio y el avance; puedes apagarlo cuando quieras. Si alguien de la cuadrilla toca «Cómo llegar», la dirección se abre en Google Maps. El perfil de una constructora aprobada, con sus fotos y calificaciones, es público.",
       "Usamos proveedores de base de datos, almacenamiento y correo que tratan los datos por nuestra cuenta, con servidores fuera de México. No vendemos tus datos."),
     punto("Tus derechos (ARCO)", `Puedes pedir acceso, rectificación, cancelación u oposición, o retirar tu consentimiento, escribiendo a ${AVISO.contacto || falta}. Indica tu nombre, el correo de tu cuenta y lo que pides.`),
     punto("Cuánto tiempo", "Conservamos tus datos mientras tu cuenta exista. Al cancelarla se borran, salvo lo que una ley obligue a guardar."),
@@ -730,7 +779,7 @@ async function pedir(d, recargar) {
   }
   pon(dialogo, h("h2", {}, "Pedir revisión"), formulario([
     h("p", { class: "gris" }, "Elige una. Solo esa constructora verá tu solicitud; tu teléfono y dirección, hasta que la acepte."),
-    empresas.map((e, i) => h("label", { class: "eleccion" }, entrada("empresa_id", { type: "radio", value: e.id, checked: !i }), h("b", {}, e.nombre), h("span", { class: "gris" }, `${calificacion(e)} · ${e.trabajos} trabajo(s) cerrado(s)`),
+    empresas.map((e, i) => h("label", { class: "eleccion" }, entrada("empresa_id", { type: "radio", value: e.id, checked: !i }), h("b", {}, e.nombre), h("span", { class: "gris" }, `${calificacion(e)} · ${e.trabajos} trabajo(s) cerrado(s)${e.horas_respuesta != null ? ` · responde en ${espera(e.horas_respuesta)}` : ""}`),
       e.especialidades.length ? h("span", { class: "gris" }, e.especialidades.join(", ")) : null, e.resenas.map(r => h("span", { class: "gris" }, `«${r}»`)),
       h("a", { href: `#perfil/${e.id}`, target: "_blank" }, "Ver perfil y fotos"))),
     campo("Tu teléfono", entrada("telefono", { type: "tel", required: "" })),
@@ -767,12 +816,14 @@ async function registros(titulo, filtro, vacio) {
   pintarFilas();
   const aviso1 = (texto, accion, d) => h("div", { class: "caja nota fila entre" }, h("span", {}, texto), boton(accion, () => detalle(d, recargar), "principal"));
   const orbita = yo.rol === "particular" && danos.length ? h("div", { class: "orbita", "data-t": "orbita" }) : null;
+  const pregunta = h("div");
   pon(vista,
     h("div", { class: "banda", "data-t": "foto" }, h("div", {}, h("h2", {}, "¿Viste algo raro?"), "Tómale foto; son tres pasos."), h("a", { class: "boton", href: "#reportar" }, "📷 Tomar foto")),
     danos.filter(d => yo.rol === "particular" && d.paso === "cotizado").map(d => aviso1(`${d.constructora} te cotizó ${pesos(d.monto)} por «${d.dano}».`, "Ver cotización", d)),
     danos.filter(d => yo.rol === "particular" && d.constructora && !d.calificacion && ["atendido", "cerrado"].includes(d.paso)).map(d => aviso1(`${d.constructora} terminó «${d.dano}». ¿Cómo te fue?`, "Calificar", d)),
-    orbita,
+    pregunta, orbita,
     h("div", { class: "fila entre" }, h("h2", {}, titulo), h("div", {}, cat)), caja);
+  encuesta(pregunta).catch(() => {});
   if (orbita) montarOrbita(orbita, danos.slice(0, 8).map(d => ({
     titulo: d.dano, sub: `${d.folio} · ${PASOS[d.paso]}`, foto: `/archivos/${d.foto}`,
     avance: ((d.paso === "entregado" ? 2 : ETAPAS.indexOf(d.paso)) + 1) / ETAPAS.length,
@@ -814,7 +865,31 @@ async function solicitudes() {
 async function tareas() {
   const danos = await api("/api/danos");
   const pendientes = danos.filter(d => !["atendido", "cerrado"].includes(d.paso)), hechas = danos.filter(d => !pendientes.includes(d));
-  pon(vista, h("h2", {}, "Mis tareas"), h("div", { "data-t": "tareas" }, listado(pendientes.map(d => fila(d, tareas)), "No tienes trabajos pendientes.")),
+  // Todo lo que hace falta en la calle, sin abrir nada: qué, dónde, cuándo y la foto del después.
+  const trabajo = d => {
+    const f = entrada("foto", { type: "file", accept: "image/*", capture: "environment", hidden: "" }), estado = h("p", { role: "status", class: "error" });
+    const subir = h("label", { class: "boton principal grande" }, "Tomar foto del después", f);
+    f.onchange = async () => {
+      if (!f.files[0]) return;
+      let foto;
+      try { foto = await reducir(f.files[0]); } catch { estado.textContent = "No pude leer esa foto. Intenta otra vez."; return; }
+      pon(estado);
+      const ok = boton("Terminar trabajo", async () => {
+        ok.disabled = true;
+        try { await api(`/api/danos/${d.id}/atender`, { foto: sinPrefijo(foto) }); avisar(`${d.folio} terminado.`); await tareas(); }
+        catch (e) { ok.disabled = false; estado.textContent = `${e.message} La foto sigue aquí: vuelve a intentar.`; }
+      }, "principal grande");
+      pon(cierre, h("img", { class: "foto", src: foto, alt: "Foto del después" }), ok, boton("Repetir foto", () => pon(cierre, subir)));
+      f.value = "";
+    };
+    const cierre = h("div", { class: "pila" }, subir);
+    return h("article", { class: "caja tarjeta entra" }, h("img", { class: "foto", src: `/archivos/${d.foto}`, alt: "" }), nivel(d.urgencia), h("h3", {}, d.dano),
+      h("p", {}, `${d.donde}, ${d.municipio}`), d.nota ? h("p", {}, `Nota: ${d.nota}`) : null, d.motivo ? h("p", { class: "error" }, d.motivo) : null,
+      d.visita ? h("p", {}, `Visita: ${cuando(d.visita)}`) : null,
+      h("p", { class: "fila" }, h("a", { class: "boton", target: "_blank", rel: "noopener", href: `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: `${d.donde}, ${d.municipio}, ${d.estado}` })}` }, "Cómo llegar"), boton("Ver detalle", () => detalle(d, tareas))),
+      cierre, estado);
+  };
+  pon(vista, h("h2", {}, "Mis tareas"), h("div", { "data-t": "tareas" }, pendientes.length ? h("div", { class: "rej" }, pendientes.map(trabajo)) : h("p", { class: "caja gris" }, "No tienes trabajos pendientes. Cuando te asignen uno, te llega un aviso.")),
     hechas.length ? [h("h3", {}, "Hechas"), listado(hechas.map(d => fila(d, tareas)))] : null);
 }
 
@@ -865,7 +940,10 @@ async function resumen() {
   const abiertos = d.filter(x => !["atendido", "cerrado"].includes(x.paso));
   const cifra = (n, t, ruta) => h(ruta ? "a" : "div", { class: "caja cifra entra", href: ruta && `#${ruta}` }, h("b", {}, String(n)), t);
   const suyas = d.filter(x => !x.obra_id), cuantas = (...p) => suyas.filter(x => p.includes(x.paso)).length;
+  const pregunta = h("div"), tarde = d.filter(x => m.atrasadas.includes(x.id));
+  encuesta(pregunta).catch(() => {});
   pon(vista, h("h2", {}, yo.empresa.nombre),
+    tarde.length ? h("div", { class: "caja nota fila entre" }, h("span", {}, `${tarde.length} solicitud(es) llevan más de un día sin respuesta. Los clientes ven cuánto tardas en responder.`), boton("Responder", () => detalle(tarde[0], resumen), "principal")) : null, pregunta,
     estadoEmpresa(yo.empresa, fotos),
     h("div", { class: "rej cuatro", "data-t": "cifras" }, cifra(cuantas("solicitado"), "por responder", "solicitudes"), cifra(cuantas("aceptado"), "por cotizar", "solicitudes"),
       cifra(suyas.filter(x => x.paso === "contratado" && !x.asignado_id).length, "por asignar", "solicitudes"), cifra(pesos(m.contratado_mes), "contratado este mes")),
@@ -960,12 +1038,16 @@ async function negocio() {
   const n = await api("/api/admin/negocio"), e = n.embudo;
   const cifra = (v, t) => h("div", { class: "caja cifra" }, h("b", {}, String(v)), t);
   const pct = (a, b) => b ? `${Math.round(a / b * 100)} %` : "—";
-  pon(vista, h("h2", {}, "Negocio"), h("div", { class: "rej cuatro" }, cifra(n.particulares, "particulares con correo confirmado"), cifra(n.aprobadas, "constructoras aprobadas"), cifra(n.por_revisar, "constructoras por revisar"),
+  pon(vista, h("h2", {}, "Negocio"), h("div", { class: "rej cuatro" }, cifra(n.particulares, "particulares con correo confirmado"), cifra(n.aprobadas, "constructoras aprobadas"), cifra(n.por_revisar, "constructoras por revisar"), cifra(n.activas, "constructoras que cotizaron en 30 días"),
     cifra(`${(n.bytes / 1e6).toFixed(1)} MB`, `en ${n.archivos} fotos y planos`)),
     n.bytes > ESPACIO_AVISO ? h("p", { class: "caja nota" }, "Las fotos ya ocupan más de 5 GB: revisa el costo del almacenamiento.") : null,
     embudo({ ...n.solicitudes, dias: n.dias }),
     h("h3", {}, "Recorrido para reportar, últimos 30 días"),
     tabla([["Paso", "Veces", "Contra fotos"], ["Abrió la cámara", String(e.camara), ""], ["Tomó o subió foto", String(e.foto), ""], ["Guardó el registro", String(e.guardado), pct(e.guardado, e.foto)], ["Pidió revisión", String(e.solicitado), pct(e.solicitado, e.foto)]]),
+    h("h3", {}, "¿Recomendarían SIVIA?"),
+    tabla([["Quién", "Respuestas", "NPS (−100 a 100)"], ["Clientes", String(n.clientes.respuestas), String(n.clientes.nps ?? "—")], ["Dueños de constructora", String(n.duenos.respuestas), String(n.duenos.nps ?? "—")]]),
+    n.comentarios.map(c => h("p", { class: "caja" }, `${c.puntos}/10 · ${ROLES[c.rol]} · «${c.comentario}»`)),
+    h("p", { class: "gris" }, "Con menos de unas 30 respuestas el NPS cambia mucho: lee los comentarios."),
     h("p", { class: "gris" }, "Son conteos sin datos de personas. Empezaron el 30 de diciembre de 2026: lo anterior no aparece."));
 }
 
@@ -1085,6 +1167,7 @@ async function pintar() {
   $("#cuenta").replaceChildren(yo
     ? h("div", { class: "fila" }, h("span", { class: "gris" }, yo.nombre), boton("Salir", async () => { await api("/api/salir", {}); cerrarTutorial(); document.querySelector("#charla").replaceChildren(); document.querySelector("#chat").hidden = true; yo = borrador = null; location.hash = "inicio"; pintar(); }))
     : h("a", { class: "boton principal", href: "#acceso" }, "Entrar"));
+  refrescarCampana();
   try {
     await (yo && !yo.correo_ok && !PUBLICAS.includes(ruta) ? confirmar : PANTALLAS[ruta])(dato);
     if (yo?.correo_ok && !PUBLICAS.includes(ruta) && !borrador) tutorialSiEsNuevo();
@@ -1095,6 +1178,7 @@ iniciarGuia(() => yo?.correo_ok ? yo.rol : "visitante", () => AVISO.contacto);
 navigator.serviceWorker?.register("/sw.js").catch(() => {});
 try {
   ({ usuario: yo, estados: ESTADOS, danos: DANOS, aviso: AVISO, especialidades: ESPECIALIDADES } = await api("/api/yo"));
+  if (AVISO.contacto) $("#soporte").append(h("a", { href: AVISO.contacto.includes("@") ? `mailto:${AVISO.contacto}` : "#privacidad" }, "Soporte"), " · ");
   addEventListener("hashchange", pintar);
   pintar();
 } catch {

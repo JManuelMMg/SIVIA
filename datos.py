@@ -48,6 +48,7 @@ RFC = re.compile(r"[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}")
 FOTOS_DE_TRABAJOS = 6        # máximo en el perfil público; con 3 se da por completo
 EMBUDO = ("camara", "foto", "guardado", "solicitado")   # conteo diario sin datos de nadie
 DIAS_METRICAS = 90
+HORAS_ATRASO = 24            # una solicitud sin respuesta más de este tiempo se marca atrasada
 MARCAS = ("circulo", "flecha", "punto", "lapiz")
 SUBIDAS_AL_DIA = 50          # fotos y planos por cuenta
 MINUTOS_CODIGO = 30
@@ -134,7 +135,7 @@ TABLAS = """
       telefono TEXT, verificada INTEGER DEFAULT 0, rfc TEXT, especialidades TEXT, observacion TEXT);
     CREATE TABLE IF NOT EXISTS usuarios(id {id}, correo TEXT UNIQUE, sal TEXT, hash TEXT,
       nombre TEXT, rol TEXT, empresa_id INTEGER, activo INTEGER DEFAULT 1, correo_ok INTEGER DEFAULT 1,
-  acepto_aviso TEXT);
+  acepto_aviso TEXT, avisos_correo INTEGER DEFAULT 1);
     CREATE TABLE IF NOT EXISTS sesiones(token TEXT PRIMARY KEY, usuario_id INTEGER, vence DOUBLE PRECISION);
     CREATE TABLE IF NOT EXISTS obras(id {id}, empresa_id INTEGER, nombre TEXT, municipio TEXT);
     CREATE TABLE IF NOT EXISTS danos(id {id}, creado TEXT, autor_id INTEGER,
@@ -145,6 +146,10 @@ TABLAS = """
     CREATE TABLE IF NOT EXISTS eventos(id {id}, fecha TEXT, dano_id INTEGER, empresa_id INTEGER, paso TEXT);
     CREATE TABLE IF NOT EXISTS trabajos(id {id}, empresa_id INTEGER, foto TEXT, titulo TEXT);
     CREATE TABLE IF NOT EXISTS archivos(nombre TEXT PRIMARY KEY, bytes INTEGER);
+    CREATE TABLE IF NOT EXISTS avisos(id {id}, fecha TEXT, usuario_id INTEGER, dano_id INTEGER, texto TEXT,
+      visto INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS opiniones(usuario_id INTEGER PRIMARY KEY, fecha TEXT, rol TEXT, puntos INTEGER,
+      comentario TEXT);
     CREATE TABLE IF NOT EXISTS embudo(dia TEXT, paso TEXT, n INTEGER, UNIQUE(dia, paso));
     CREATE TABLE IF NOT EXISTS interesados(id {id}, fecha TEXT, nombre TEXT, empresa TEXT, telefono TEXT,
       correo TEXT, mensaje TEXT, atendido INTEGER DEFAULT 0);
@@ -178,6 +183,7 @@ class Plataforma:
                 self._q(sentencia.strip().replace("{id}", self.bd.identidad))
         # bases creadas antes: se agregan las columnas; sus cuentas quedan como confirmadas
         for tabla, columna in (("usuarios", "correo_ok INTEGER DEFAULT 1"), ("usuarios", "acepto_aviso TEXT"),
+                               ("usuarios", "avisos_correo INTEGER DEFAULT 1"),
                                ("danos", "asignado_id INTEGER"), ("danos", "conceptos TEXT"),
                                ("danos", "garantia INTEGER"), ("danos", "visita TEXT"), ("danos", "atendido TEXT"),
                                ("danos", "calificacion INTEGER"), ("danos", "resena TEXT"), ("danos", "nota TEXT"),
@@ -231,7 +237,7 @@ class Plataforma:
 
     # ---------- cuentas ----------
     def usuario(self, uid):
-        u = self._uno("SELECT id,correo,nombre,rol,empresa_id,activo,correo_ok FROM usuarios WHERE id=?", uid)
+        u = self._uno("SELECT id,correo,nombre,rol,empresa_id,activo,correo_ok,avisos_correo FROM usuarios WHERE id=?", uid)
         if u and u["empresa_id"]:
             u["empresa"] = self._uno("SELECT * FROM empresas WHERE id=?", u["empresa_id"])
             if u["rol"] != "dueno":
@@ -695,7 +701,7 @@ class Plataforma:
         if accion == "asignar":
             ids, texto = [d["asignado_id"]], "Te asignaron un trabajo"
         elif accion in al_dueno:
-            ids = [f["id"] for f in self._q("SELECT id FROM usuarios WHERE empresa_id=? AND rol='dueno'",
+            ids = [f["id"] for f in self._q("SELECT id FROM usuarios WHERE empresa_id=? AND rol IN ('dueno','supervisor')",
                                             d["constructora_id"])]
             texto = al_dueno[accion]
         elif accion in al_cliente and not antes["empresa_id"] and u["id"] != antes["autor_id"]:
@@ -703,10 +709,56 @@ class Plataforma:
         else:
             return
         for uid in filter(None, ids):
-            destino = self._uno("SELECT correo FROM usuarios WHERE id=? AND activo=1", uid)
-            if destino:
+            destino = self._uno("SELECT correo,rol,avisos_correo FROM usuarios WHERE id=? AND activo=1", uid)
+            if not destino:
+                continue
+            self._nuevo("avisos", fecha=datetime.now().isoformat(timespec="minutes"), usuario_id=uid, dano_id=d["id"],
+                        texto=texto)
+            if destino["avisos_correo"] and destino["rol"] != "supervisor":      # al supervisor, solo dentro de la app
                 self.enviar(destino["correo"], f"SIVIA {folio}: {texto.lower()}",
                             f"{texto} (folio {folio}). Entra a SIVIA para ver el detalle.")
+
+    def avisos(self, u):
+        """Los últimos 20 avisos de la cuenta y cuántos no ha visto."""
+        self._sesion_requerida(u)
+        nuevos = self._uno("SELECT COUNT(*) AS n FROM avisos WHERE usuario_id=? AND visto=0", u["id"])["n"]
+        filas = self._q("SELECT id,fecha,dano_id,texto,visto FROM avisos WHERE usuario_id=? ORDER BY id DESC LIMIT 20", u["id"])
+        return {"nuevos": nuevos, "lista": [{**f, "folio": f"SIVIA-{f['dano_id']:05d}"} for f in filas]}
+
+    def avisos_vistos(self, u, hasta):
+        """Marca hasta el último que se mostró: lo que llegue mientras tanto sigue como nuevo."""
+        self._sesion_requerida(u)
+        self._q("UPDATE avisos SET visto=1 WHERE usuario_id=? AND id<=?", u["id"], int(hasta))
+
+    def preferencias(self, u, avisos_correo):
+        """Apaga o enciende los correos de avance. Los códigos de acceso siempre se envían."""
+        self._sesion_requerida(u)
+        self._cambia("usuarios", u["id"], avisos_correo=int(avisos_correo is True))
+        return self.usuario(u["id"])
+
+    # ---------- encuesta: ¿recomendarías SIVIA? ----------
+    def opinion_pendiente(self, u):
+        """Se pregunta una vez, a clientes y dueños que ya vieron terminar un trabajo entre ambos."""
+        self._sesion_requerida(u)
+        if u["rol"] not in ("particular", "dueno") or self._uno("SELECT 1 AS n FROM opiniones WHERE usuario_id=?", u["id"]):
+            return {"pendiente": False}
+        campo, valor = ("autor_id", u["id"]) if u["rol"] == "particular" else ("constructora_id", u["empresa_id"])
+        return {"pendiente": bool(self._uno(f"SELECT 1 AS n FROM danos WHERE {campo}=? AND constructora_id IS NOT NULL "
+                                            "AND paso IN ('atendido','cerrado') LIMIT 1", valor))}
+
+    def opinar(self, u, puntos, comentario):
+        if not self.opinion_pendiente(u)["pendiente"]:
+            raise Error("Ya respondiste, o todavía no hay un trabajo terminado.", 409)
+        if type(puntos) is not int or not 0 <= puntos <= 10:
+            raise Error("Elige un número de 0 a 10.")
+        self._q("INSERT INTO opiniones(usuario_id,fecha,rol,puntos,comentario) VALUES(?,?,?,?,?) "
+                "ON CONFLICT(usuario_id) DO NOTHING", u["id"], date.today().isoformat(), u["rol"], puntos,
+                str(comentario or "").strip()[:300])
+
+    def _recomendacion(self, rol):
+        """NPS: porcentaje de 9 y 10 menos porcentaje de 0 a 6."""
+        p = [f["puntos"] for f in self._q("SELECT puntos FROM opiniones WHERE rol=?", rol)]
+        return {"respuestas": len(p), "nps": round(100 * (sum(n >= 9 for n in p) - sum(n <= 6 for n in p)) / len(p)) if p else None}
 
     # ---------- denuncias ----------
     def denunciar(self, u, rid, motivo):
@@ -731,7 +783,7 @@ class Plataforma:
             raise Error("Esa denuncia ya se atendió.", 404)
         if borrar:
             d = self._uno("SELECT foto,foto_despues FROM danos WHERE id=?", n["dano_id"])
-            for tabla, campo in (("medidas", "dano_id"), ("testigos", "dano_id"), ("eventos", "dano_id"), ("danos", "id")):
+            for tabla, campo in (("medidas", "dano_id"), ("testigos", "dano_id"), ("eventos", "dano_id"), ("avisos", "dano_id"), ("danos", "id")):
                 self._q(f"DELETE FROM {tabla} WHERE {campo}=?", n["dano_id"])
             for nombre in filter(None, (d["foto"], d["foto_despues"])):
                 self._borra_archivo(nombre)
@@ -764,7 +816,8 @@ class Plataforma:
         salida = []
         for e in self._q("SELECT * FROM empresas WHERE verificada=1 AND estado=? ORDER BY nombre", estado):
             if _norma(municipio) in [_norma(m) for m in e["municipios"].split(",")]:
-                salida.append(self._ficha_publica(e, 2))
+                salida.append({**self._ficha_publica(e, 2),
+                               "horas_respuesta": self._metricas(e["id"])["horas_respuesta"]})
         return sorted(salida, key=lambda e: (-(e["estrellas"] or 0), -e["trabajos"], e["nombre"]))
 
     def _ficha_publica(self, e, resenas):
@@ -826,7 +879,12 @@ class Plataforma:
         contratado = self._uno("SELECT COALESCE(SUM(monto),0) AS n FROM danos WHERE constructora_id=? AND id IN "
                                "(SELECT dano_id FROM eventos WHERE empresa_id=? AND paso='contratado' "
                                "GROUP BY dano_id HAVING MIN(fecha)>=?)", u["empresa_id"], u["empresa_id"], mes)["n"]
-        return {**self._metricas(u["empresa_id"]), "contratado_mes": contratado, "dias": DIAS_METRICAS}
+        limite = (datetime.now() - timedelta(hours=HORAS_ATRASO)).isoformat(timespec="minutes")
+        atrasadas = self._q("SELECT id FROM danos WHERE constructora_id=? AND paso='solicitado' AND id NOT IN "
+                            "(SELECT dano_id FROM eventos WHERE empresa_id=? AND paso='solicitado' AND fecha>=?)",
+                            u["empresa_id"], u["empresa_id"], limite)
+        return {**self._metricas(u["empresa_id"]), "contratado_mes": contratado, "dias": DIAS_METRICAS,
+                "atrasadas": [f["id"] for f in atrasadas]}
 
     def contar(self, paso):
         """Suma uno al conteo del día. No guarda quién ni desde dónde."""
@@ -846,6 +904,11 @@ class Plataforma:
         return {"solicitudes": self._metricas(), "dias": DIAS_METRICAS, "embudo": {p: embudo.get(p, 0) for p in EMBUDO},
                 "particulares": cuenta("usuarios WHERE rol='particular' AND correo_ok=1"),
                 "aprobadas": cuenta("empresas WHERE verificada=1"), "por_revisar": cuenta("empresas WHERE verificada=0"),
+                "activas": self._uno("SELECT COUNT(DISTINCT empresa_id) AS n FROM eventos WHERE paso='cotizado' AND fecha>=?",
+                                     desde)["n"],
+                "clientes": self._recomendacion("particular"), "duenos": self._recomendacion("dueno"),
+                "comentarios": self._q("SELECT rol,puntos,comentario,fecha FROM opiniones WHERE comentario<>'' "
+                                       "ORDER BY fecha DESC LIMIT 20"),
                 "archivos": espacio["n"], "bytes": int(espacio["bytes"])}
 
     # ---------- seguimiento con enlace ----------

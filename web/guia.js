@@ -16,7 +16,7 @@ const TOUR = {
   dueno: [["resumen", "[data-t=cifras]", "Lo pendiente", "Lo que falta responder y lo urgente."],
     ["resumen", "[data-t=embudo]", "Cuánto te rinde", "De las solicitudes que recibes, cuántas cotizas, cuántas contratas y en cuánto respondes."],
     ["", '#menu a[href="#equipo"]', "Tu equipo", "Da de alta o de baja a tus supervisores."], AYUDA],
-  cuadrilla: [["tareas", "[data-t=tareas]", "Tus tareas", "Abre un trabajo y, al terminar, sube la foto del después."], AYUDA],
+  cuadrilla: [["tareas", "[data-t=tareas]", "Tus tareas", "Cada tarjeta dice qué hay que arreglar y cómo llegar. Al terminar, toma ahí mismo la foto del después."], AYUDA],
   admin: [["aprobar", "[data-t=aprobar]", "Aprobar constructoras", "Revisa sus datos: solo las aprobadas aparecen a los clientes."], AYUDA],
 };
 
@@ -73,6 +73,8 @@ export function tutorialSiEsNuevo() {
 
 // [palabras, respuesta, pantalla a la que puede llevar]
 const SABE = [
+  [/aviso|notific|campana/, "La campana de arriba junta los avisos de tus registros. Ahí mismo puedes apagar o encender los correos.", null],
+  [/soporte|ayuda humana|hablar con|persona/, "El correo de soporte está al pie de la página, junto al aviso de privacidad.", null],
   [/seguimiento|compart|enlace|folio|estado de mi/, "Abre tu registro y toca «Compartir seguimiento»: quien reciba el enlace ve el avance sin cuenta, pero no tu foto, dirección ni teléfono.", "mias"],
   [/garant/, "Si el trabajo tiene garantía vigente, abre el registro y usa «Pedir garantía». La constructora recibe el aviso.", "mias"],
   [/calific|estrella|opini|rese/, "Cuando la constructora marca el trabajo como atendido, puedes darle de 1 a 5 estrellas desde el registro.", "mias"],

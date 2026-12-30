@@ -307,3 +307,8 @@ figure{margin:0}figure img{display:block;width:100%;height:190px;object-fit:cove
 @media(max-width:800px){#abre{right:10px;bottom:10px;padding:6px;font-size:0;gap:0}#abre .siv{--t:44px}.boca .pie{margin-bottom:34px}}
 dialog>button{margin:0 8px 10px 0}dialog>h3{margin-top:18px}dialog>.fotos{margin-bottom:14px}
 @media(max-width:800px){.cuatro{grid-template-columns:1fr 1fr;gap:12px}}
+.cuenta{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;margin-left:8px;border-radius:999px;background:var(--terra2);color:#fff;font-size:13px}
+.item.nuevo{border-left:4px solid var(--terra)}label.aparte{font-weight:400}
+.grande{min-height:56px;font-size:18px}.tarjeta .pila{margin:12px 0 0}.pila label.boton{margin:0}
+.encuesta .opcion span{padding:6px 14px;min-width:44px;justify-content:center}
+@media(max-width:800px){#campana{padding:8px 11px;font-size:14px}.barra .marca{font-size:0;gap:0}}

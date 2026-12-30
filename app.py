@@ -176,7 +176,7 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta == "/api/repetidos":
             n = p.repetidos(u, q.get("dano"), q.get("estado"), q.get("municipio", ""))
             return self._enviar(200, {"personas": n})
-        listas = {"/api/metricas": p.metricas, "/api/trabajos": p.trabajos, "/api/admin/negocio": p.negocio,
+        listas = {"/api/avisos": p.avisos, "/api/opinion": p.opinion_pendiente, "/api/metricas": p.metricas, "/api/trabajos": p.trabajos, "/api/admin/negocio": p.negocio,
                   "/api/danos": p.lista_danos, "/api/planos": p.lista_planos, "/api/obras": p.lista_obras,
                   "/api/equipo": p.equipo, "/api/bitacora": p.bitacora, "/api/admin/empresas": p.empresas_admin,
                   "/api/cuadrilla": p.cuadrilla, "/api/admin/usuarios": p.usuarios_admin,
@@ -277,6 +277,14 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta == "/api/equipo":
             return self._enviar(200, p.agregar_personal(u, x.get("nombre"), x.get("correo"), x.get("clave"),
                                                            x.get("rol") or "supervisor"))
+        if ruta == "/api/avisos":
+            p.avisos_vistos(u, x.get("hasta"))
+            return self._enviar(200, {})
+        if ruta == "/api/preferencias":
+            return self._enviar(200, p.preferencias(u, x.get("avisos_correo")))
+        if ruta == "/api/opinion":
+            p.opinar(u, x.get("puntos"), x.get("comentario"))
+            return self._enviar(200, {})
         if ruta == "/api/trabajos":
             return self._enviar(200, p.agregar_trabajo(u, x.get("titulo"), x.get("foto")))
         if m := re.fullmatch(r"/api/trabajos/(\d+)/quitar", ruta):

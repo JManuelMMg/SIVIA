@@ -9,7 +9,7 @@ SIVIA es una ayuda para detectar y dar seguimiento. **No dictamina la seguridad 
 |---|---|
 | Visitante | Usar la cámara sin guardar, ver perfiles de constructoras y enlaces de seguimiento |
 | Particular | Guardar daños, medir grietas (con regla o con una moneda en la foto), compartir el seguimiento, pedir revisión, aceptar cotización, marcar planos, imprimir la hoja |
-| Cuadrilla | Ver sus trabajos asignados, medir y subir la foto del después |
+| Cuadrilla | Ver sus trabajos en tarjetas con dirección y «Cómo llegar», medir y tomar la foto del después |
 | Supervisor | Atender solicitudes, cotizar, asignar cuadrillas, registrar obras y fotos del después, denunciar |
 | Dueño de constructora | Lo del supervisor, más resumen con embudo de solicitudes, equipo, perfil público con fotos y bitácora |
 | Administrador | Aprobar constructoras o pedirles lo que falta, ver las cifras del negocio, atender denuncias, dar de baja cuentas y ver la bitácora (entra con código por correo) |
@@ -69,8 +69,15 @@ el límite por persona vea la dirección real del visitante (`SIVIA_PROXIES`, sa
   la tabla `eventos`, que empezó el 30 de diciembre de 2026; lo anterior no aparece.
 - **Recorrido para reportar** (30 días, solo administrador): cuántas veces se abrió la cámara, se tomó foto, se guardó y
   se pidió revisión. Son conteos por día, sin saber de quién.
+- **Atrasos**: solicitudes con más de 24 horas sin respuesta, en el resumen de la constructora.
+- **Recomendación (NPS)**: una pregunta de 0 a 10, una sola vez, a clientes y dueños con un trabajo terminado.
 - **Espacio en fotos**: lo subido desde esa misma fecha.
 - `GET /api/salud` responde 200 si la base contesta; sirve para un vigilante de disponibilidad.
+
+## Avisos
+
+Cada cambio deja un aviso en la campana de la cuenta y, si la persona no los apagó, un correo. Ninguno lleva dirección,
+teléfono ni fotos: solo el folio. Los códigos de acceso se envían siempre.
 
 ## Límites
 
